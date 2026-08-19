@@ -1,0 +1,9 @@
+.env
+.DS_Store
+.venv/
+__pycache__/
+.pytest_cache/
+*.pyc
+*.db
+backtest_trades.csv
+trade_journal.csv

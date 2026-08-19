@@ -1,0 +1,67 @@
+# Trading Alert System
+
+A manual-execution US swing-trading scanner for the **eToro active account** (starting equity **US$2,779.14**). Tiger is a separate long-term/protective account and is never included in sizing or active-trading decisions. This project contains no broker API and cannot place orders.
+
+## Strategy and controls
+
+Each candidate must pass the configured threshold (default 4/5) on the 1-hour chart:
+
+1. EMA20 > EMA50 and price > EMA20
+2. RSI(14) between 50 and 70
+3. MACD above signal with a positive, non-declining histogram
+4. Price above the Bollinger midline and below the upper band
+5. Volume at least 105% of its 20-bar average
+
+The Daily chart must independently confirm `close > EMA20 > EMA50` and MACD at/above its signal. Candidates are ranked by transparent technical quality, not parameters optimized for maximum historical profit.
+
+Risk defaults: 0.5% equity per trade, no leverage, at most three positions, 2R daily and 5R weekly realized-loss gates, ATR/recent-swing stops, TP1 at 2R, and TP2 at 3R. Never average down, use martingale sizing, or widen a stop.
+
+## Setup
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+cp .env.example .env
+```
+
+Add a Twelve Data API key and Telegram bot credentials to `.env`. Keep `.env` private. Edit `watchlist.txt` to configure symbols; blank lines and `# comments` are accepted. Provider limits may require a smaller watchlist or paid plan because each symbol needs both 1H and Daily data.
+
+## Scan and schedule
+
+```bash
+python scanner.py --dry-run   # fetch data and print alerts
+python scanner.py             # send Telegram alerts
+python scheduler.py           # repeat at CADENCE_MINUTES
+```
+
+Alerts include LONG/EXIT, score and passed signals, entry zone, stop, two targets, R:R, share quantity, maximum risk, explanation, timestamp, and invalidation. If position/loss gates block entries the console reports WAIT. Duplicate alerts are suppressed in SQLite.
+
+## Journal manually executed trades
+
+These commands only record your decisions; they never place broker orders.
+
+```bash
+python journal_cli.py open NVDA 180 176.50 187 190.50 3
+python journal_cli.py list
+python journal_cli.py close 1 187 --reason tp1
+python journal_cli.py export trade_journal.csv
+```
+
+Legacy OPEN rows in `positions.csv` are imported once. Thereafter, prefer the CLI. Exit/stop/profit alerts do **not** mark a trade closed, because you must confirm the manual fill with `journal_cli.py close`.
+
+## Backtest
+
+```bash
+python backtest.py --symbols AAPL MSFT NVDA --output backtest_trades.csv
+```
+
+It reports number of trades, win rate, expectancy, profit factor, max drawdown, and average R. The simulation prevents overlapping trades per symbol, uses only Daily bars available before each hourly decision, and assumes the stop wins when stop and target are both touched in one bar. It still excludes commissions, spread, slippage, earnings/news filters, portfolio-level capital contention, and survivorship bias. Use walk-forward/out-of-sample periods and paper trading; do not tune repeatedly on one sample.
+
+## Tests
+
+```bash
+pytest -q
+```
+
+See `TRADING_RULES.md` for the operating policy. Alerts are decision support, not financial advice or a guarantee of returns.

@@ -1,0 +1,96 @@
+import csv
+import sqlite3
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import Dict, Iterable, List, Optional
+
+
+class Journal:
+    def __init__(self, path: Path):
+        self.path = path
+        self.connection = sqlite3.connect(path)
+        self.connection.row_factory = sqlite3.Row
+        self.connection.executescript("""
+        CREATE TABLE IF NOT EXISTS trades (
+          id INTEGER PRIMARY KEY, symbol TEXT NOT NULL, side TEXT NOT NULL DEFAULT 'LONG',
+          entry_time TEXT NOT NULL, entry_price REAL NOT NULL, stop_loss REAL NOT NULL,
+          target1 REAL NOT NULL, target2 REAL NOT NULL, shares INTEGER NOT NULL,
+          status TEXT NOT NULL DEFAULT 'OPEN', exit_time TEXT, exit_price REAL,
+          exit_reason TEXT, realized_r REAL, notes TEXT DEFAULT ''
+        );
+        CREATE TABLE IF NOT EXISTS alerts (
+          id INTEGER PRIMARY KEY, symbol TEXT NOT NULL, kind TEXT NOT NULL,
+          sent_at TEXT NOT NULL, reference TEXT, UNIQUE(symbol, kind, reference)
+        );
+        """)
+        self.connection.commit()
+
+    def open_trades(self) -> List[sqlite3.Row]:
+        return list(self.connection.execute("SELECT * FROM trades WHERE status='OPEN' ORDER BY entry_time"))
+
+    def can_open(self, max_positions: int, daily_limit: float, weekly_limit: float):
+        now = datetime.now(timezone.utc)
+        day = now.replace(hour=0, minute=0, second=0, microsecond=0).isoformat()
+        week = (now - timedelta(days=now.weekday())).replace(hour=0, minute=0, second=0, microsecond=0).isoformat()
+        daily = self.connection.execute(
+            "SELECT COALESCE(SUM(realized_r),0) FROM trades WHERE status='CLOSED' AND exit_time>=?", (day,)).fetchone()[0]
+        weekly = self.connection.execute(
+            "SELECT COALESCE(SUM(realized_r),0) FROM trades WHERE status='CLOSED' AND exit_time>=?", (week,)).fetchone()[0]
+        if len(self.open_trades()) >= max_positions:
+            return False, "maximum open positions reached"
+        if daily <= -daily_limit:
+            return False, "daily loss limit reached"
+        if weekly <= -weekly_limit:
+            return False, "weekly loss limit reached"
+        return True, "risk gates passed"
+
+    def recently_alerted(self, symbol: str, kind: str, reference: str, hours: int) -> bool:
+        cutoff = (datetime.now(timezone.utc) - timedelta(hours=hours)).isoformat()
+        row = self.connection.execute(
+            "SELECT 1 FROM alerts WHERE symbol=? AND kind=? AND reference=? AND sent_at>=?",
+            (symbol, kind, reference, cutoff)).fetchone()
+        return row is not None
+
+    def record_alert(self, symbol: str, kind: str, reference: str):
+        self.connection.execute("INSERT OR IGNORE INTO alerts(symbol,kind,sent_at,reference) VALUES(?,?,?,?)",
+                                (symbol, kind, datetime.now(timezone.utc).isoformat(), reference))
+        self.connection.commit()
+
+    def import_positions_csv(self, path: Path) -> int:
+        if not path.exists():
+            return 0
+        count = 0
+        with path.open(newline="") as source:
+            for row in csv.DictReader(source):
+                if row.get("status", "").upper() != "OPEN":
+                    continue
+                exists = self.connection.execute(
+                    "SELECT 1 FROM trades WHERE symbol=? AND status='OPEN'", (row["symbol"].upper(),)).fetchone()
+                if exists:
+                    continue
+                self.connection.execute("""INSERT INTO trades
+                    (symbol,entry_time,entry_price,stop_loss,target1,target2,shares,status)
+                    VALUES(?,?,?,?,?,?,?,'OPEN')""", (row["symbol"].upper(), datetime.now(timezone.utc).isoformat(),
+                    float(row["entry_price"]), float(row["stop_loss"]), float(row["target1"]),
+                    float(row["target2"]), int(row["shares"])))
+                count += 1
+        self.connection.commit()
+        return count
+
+    def close_trade(self, trade_id: int, price: float, reason: str) -> float:
+        trade = self.connection.execute("SELECT * FROM trades WHERE id=? AND status='OPEN'", (trade_id,)).fetchone()
+        if trade is None:
+            raise ValueError("Open trade not found")
+        initial_risk = trade["entry_price"] - trade["stop_loss"]
+        realized_r = (price - trade["entry_price"]) / initial_risk
+        self.connection.execute("""UPDATE trades SET status='CLOSED',exit_time=?,exit_price=?,exit_reason=?,realized_r=?
+            WHERE id=?""", (datetime.now(timezone.utc).isoformat(), price, reason, realized_r, trade_id))
+        self.connection.commit()
+        return realized_r
+
+    def export_csv(self, path: Path):
+        rows = list(self.connection.execute("SELECT * FROM trades ORDER BY id"))
+        with path.open("w", newline="") as target:
+            writer = csv.writer(target)
+            writer.writerow([column[0] for column in self.connection.execute("SELECT * FROM trades LIMIT 0").description])
+            writer.writerows([tuple(row) for row in rows])
