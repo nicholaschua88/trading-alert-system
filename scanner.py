@@ -80,6 +80,8 @@ def scan(dry_run: bool = False, progress_callback=None, result_callback=None) ->
             progress_callback(index, len(symbols), symbol)
         client.rate_limit_pause(index * 2, len(symbols) * 2)
     can_open, reason = journal.can_open(settings.max_positions, settings.max_daily_loss_r, settings.max_weekly_loss_r)
+    for setup in setups:
+        journal.record_signal(setup)
     sent = 0
     if can_open:
         slots = max(0, settings.max_positions - len(journal.open_trades()))

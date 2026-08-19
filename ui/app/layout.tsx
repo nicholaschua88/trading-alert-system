@@ -5,6 +5,7 @@ import "./config.css";
 import "./score-fix.css";
 import "./pages.css";
 import "./chart.css";
+import "./alerts.css";
 
 const geistSans = Geist({
   variable: "--font-geist-sans",

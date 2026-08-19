@@ -199,6 +199,13 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/journal":
             rows = journal.connection.execute("SELECT * FROM trades ORDER BY entry_time DESC")
             return self._send(200, [dict(row) for row in rows])
+        if path == "/api/alerts":
+            rows = []
+            for row in journal.signal_history():
+                item = dict(row)
+                item["signals"] = json.loads(item["signals"])
+                rows.append(item)
+            return self._send(200, rows)
         if path == "/api/statistics": return self._send(200, stats(journal))
         if path == "/api/scans/latest": return self._send(200, SCAN_STATE)
         if path == "/api/market-data":

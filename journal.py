@@ -1,4 +1,5 @@
 import csv
+import json
 import sqlite3
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -22,8 +23,18 @@ class Journal:
           id INTEGER PRIMARY KEY, symbol TEXT NOT NULL, kind TEXT NOT NULL,
           sent_at TEXT NOT NULL, reference TEXT, UNIQUE(symbol, kind, reference)
         );
+        CREATE TABLE IF NOT EXISTS signal_history (
+          id INTEGER PRIMARY KEY, symbol TEXT NOT NULL, triggered_at TEXT NOT NULL,
+          market_time TEXT NOT NULL, decision TEXT NOT NULL DEFAULT 'LONG', score INTEGER NOT NULL,
+          signals TEXT NOT NULL, entry_low REAL NOT NULL, entry_high REAL NOT NULL,
+          stop_loss REAL NOT NULL, target1 REAL NOT NULL, target2 REAL NOT NULL,
+          shares INTEGER NOT NULL, max_risk REAL NOT NULL, risk_reward REAL NOT NULL,
+          explanation TEXT NOT NULL, invalidation TEXT NOT NULL,
+          UNIQUE(symbol, market_time, decision)
+        );
         CREATE INDEX IF NOT EXISTS idx_trades_status_entry_time ON trades(status, entry_time);
         CREATE INDEX IF NOT EXISTS idx_alerts_symbol_kind_sent ON alerts(symbol, kind, sent_at);
+        CREATE INDEX IF NOT EXISTS idx_signal_history_triggered ON signal_history(triggered_at DESC);
         """)
         self.connection.execute("PRAGMA optimize")
         self.connection.commit()
@@ -58,6 +69,22 @@ class Journal:
         self.connection.execute("INSERT OR IGNORE INTO alerts(symbol,kind,sent_at,reference) VALUES(?,?,?,?)",
                                 (symbol, kind, datetime.now(timezone.utc).isoformat(), reference))
         self.connection.commit()
+
+    def record_signal(self, setup) -> None:
+        market_time = setup.timestamp.isoformat()
+        self.connection.execute("""INSERT OR IGNORE INTO signal_history
+            (symbol,triggered_at,market_time,decision,score,signals,entry_low,entry_high,
+             stop_loss,target1,target2,shares,max_risk,risk_reward,explanation,invalidation)
+            VALUES(?,?,?,'LONG',?,?,?,?,?,?,?,?,?,?,?,?)""",
+            (setup.symbol, datetime.now(timezone.utc).isoformat(), market_time, setup.score,
+             json.dumps([name for name, passed in setup.signals.items() if passed]),
+             setup.entry_low, setup.entry_high, setup.stop, setup.target1, setup.target2,
+             setup.shares, setup.max_risk, setup.rr1, setup.explanation,
+             f"1H close below ${setup.stop:.2f}, or daily trend fails."))
+        self.connection.commit()
+
+    def signal_history(self) -> List[sqlite3.Row]:
+        return list(self.connection.execute("SELECT * FROM signal_history ORDER BY triggered_at DESC, id DESC"))
 
     def import_positions_csv(self, path: Path) -> int:
         if not path.exists():

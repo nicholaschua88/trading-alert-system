@@ -1,0 +1,26 @@
+.alert-head {
+  grid-template-columns: 1.1fr 0.6fr 1.6fr 1fr 1.25fr 1fr;
+  gap: 12px;
+}
+
+.alert-head small {
+  display: block;
+  color: var(--muted);
+  font-size: 8px;
+  line-height: 1.4;
+  margin-top: 3px;
+}
+
+.alert-head .alert-decision {
+  color: var(--green);
+  font-weight: 700;
+}
+
+@media (max-width: 900px) {
+  .alert-head {
+    grid-template-columns: 1fr 0.6fr 1.4fr;
+  }
+  .alert-head > :nth-child(n + 4) {
+    display: none;
+  }
+}
