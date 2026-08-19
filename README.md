@@ -25,7 +25,9 @@ pip install -r requirements.txt
 cp .env.example .env
 ```
 
-Add a Twelve Data API key and Telegram bot credentials to `.env`. Keep `.env` private. Edit `watchlist.txt` to configure symbols; blank lines and `# comments` are accepted. Provider limits may require a smaller watchlist or paid plan because each symbol needs both 1H and Daily data.
+Install and sign in to Moomoo OpenD, leaving its quote service on `127.0.0.1:11111`. Moomoo is the default read-only market-data provider; Twelve Data remains an optional fallback. Add Telegram bot credentials to `.env` and keep it private. Edit `watchlist.txt` to configure symbols; blank lines and `# comments` are accepted.
+
+Historical 1H and daily bars are cached as CSV files under `data/market/`. The local API warms this cache at startup and downloads newly added watchlist symbols after configuration is saved. Hourly files refresh after 30 minutes and daily files after 6 hours; cached history remains usable if the provider is temporarily unavailable.
 
 ## Scan and schedule
 
@@ -34,6 +36,16 @@ python scanner.py --dry-run   # fetch data and print alerts
 python scanner.py             # send Telegram alerts
 python scheduler.py           # repeat at CADENCE_MINUTES
 ```
+
+## Local dashboard
+
+The dashboard and its private local API can be started together:
+
+```bash
+./start-local.sh
+```
+
+Then open `http://localhost:3000`. Scanner, Positions, Journal, and Configuration have separate views. The API binds only to `127.0.0.1:8000`; it records manual trades and configuration but has no broker/order endpoints.
 
 Alerts include LONG/EXIT, score and passed signals, entry zone, stop, two targets, R:R, share quantity, maximum risk, explanation, timestamp, and invalidation. If position/loss gates block entries the console reports WAIT. Duplicate alerts are suppressed in SQLite.
 

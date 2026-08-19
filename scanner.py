@@ -4,8 +4,8 @@ from typing import Dict
 import requests
 from config import BASE_DIR, settings
 from journal import Journal
-from market_data import TwelveDataClient
-from strategy import Setup, evaluate, rank_key
+from market_data import create_market_data_client
+from strategy import Setup, daily_trend_confirmed, evaluate, indicators, rank_key, signal_values
 
 class TelegramNotifier:
     def __init__(self, token: str, chat_id: str): self.token, self.chat_id = token, chat_id
@@ -48,8 +48,8 @@ def load_watchlist():
         if symbol and symbol not in symbols: symbols.append(symbol)
     return symbols
 
-def scan(dry_run: bool = False) -> int:
-    settings.validate(); client = TwelveDataClient(settings.twelve_data_api_key)
+def scan(dry_run: bool = False, progress_callback=None, result_callback=None) -> int:
+    settings.validate(); client = create_market_data_client(settings)
     journal = Journal(settings.database_path); journal.import_positions_csv(BASE_DIR / "positions.csv")
     notifier = TelegramNotifier("" if dry_run else settings.telegram_bot_token,
                                 "" if dry_run else settings.telegram_chat_id)
@@ -59,9 +59,25 @@ def scan(dry_run: bool = False) -> int:
             hourly = client.fetch_bars(symbol, settings.scan_interval)
             daily = client.fetch_bars(symbol, settings.confirmation_interval)
             prices[symbol] = float(hourly.iloc[-1].close)
+            hourly_indicators = indicators(hourly, settings.swing_lookback)
+            current, previous = hourly_indicators.iloc[-1], hourly_indicators.iloc[-2]
+            signals = signal_values(current, previous)
+            daily_ok = daily_trend_confirmed(daily)
             setup = evaluate(symbol, hourly, daily, settings)
             if setup: setups.append(setup)
-        except Exception as error: print(f"[{symbol}] {error}")
+            if result_callback:
+                result_callback({"ticker": symbol, "score": sum(signals.values()),
+                    "dailyConfirmed": daily_ok, "decision": "LONG" if setup else "WAIT",
+                    "price": prices[symbol], "signals": [name for name, passed in signals.items() if passed],
+                    "timestamp": str(current.datetime), "error": None})
+        except Exception as error:
+            print(f"[{symbol}] {error}")
+            if result_callback:
+                result_callback({"ticker": symbol, "score": None, "dailyConfirmed": False,
+                    "decision": "WAIT", "price": None, "signals": [], "timestamp": None,
+                    "error": str(error)})
+        if progress_callback:
+            progress_callback(index, len(symbols), symbol)
         client.rate_limit_pause(index * 2, len(symbols) * 2)
     can_open, reason = journal.can_open(settings.max_positions, settings.max_daily_loss_r, settings.max_weekly_loss_r)
     sent = 0
@@ -70,7 +86,10 @@ def scan(dry_run: bool = False) -> int:
         for setup in sorted(setups, key=rank_key, reverse=True)[:min(settings.max_alerts, slots)]:
             reference = setup.timestamp.isoformat()
             if journal.recently_alerted(setup.symbol, "LONG", reference, settings.alert_cooldown_hours): continue
-            notifier.send(entry_message(setup)); journal.record_alert(setup.symbol, "LONG", reference); sent += 1
+            notifier.send(entry_message(setup))
+            if not dry_run:
+                journal.record_alert(setup.symbol, "LONG", reference)
+            sent += 1
     else: print(f"WAIT — no new entry alerts: {reason}.")
     check_positions(journal, prices, notifier)
     print(f"Scan complete: {len(symbols)} symbols, {len(setups)} qualified, {sent} LONG alerts.")

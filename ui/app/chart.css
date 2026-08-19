@@ -1,0 +1,18 @@
+.chart-toggle {
+  margin-left: auto;
+  display: flex;
+  padding: 2px;
+  background: #f0f3ef;
+  border-radius: 6px;
+}
+
+.chart-toggle button {
+  padding: 4px 8px;
+}
+
+.chart-empty {
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+  font-size: 11px;
+}

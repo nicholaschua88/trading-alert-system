@@ -22,7 +22,10 @@ class Journal:
           id INTEGER PRIMARY KEY, symbol TEXT NOT NULL, kind TEXT NOT NULL,
           sent_at TEXT NOT NULL, reference TEXT, UNIQUE(symbol, kind, reference)
         );
+        CREATE INDEX IF NOT EXISTS idx_trades_status_entry_time ON trades(status, entry_time);
+        CREATE INDEX IF NOT EXISTS idx_alerts_symbol_kind_sent ON alerts(symbol, kind, sent_at);
         """)
+        self.connection.execute("PRAGMA optimize")
         self.connection.commit()
 
     def open_trades(self) -> List[sqlite3.Row]:

@@ -34,9 +34,9 @@ def statistics(trades):
         "profit_factor":float(gains/losses) if losses else None,"max_drawdown_r":float(drawdown.max(initial=0)),"average_r":float(r.mean())}
 
 def main():
-    from market_data import TwelveDataClient
+    from market_data import create_market_data_client
     p=argparse.ArgumentParser(description="Conservative historical evaluation"); p.add_argument("--symbols",nargs="+",required=True); p.add_argument("--output",default="backtest_trades.csv"); args=p.parse_args()
-    client,trades=TwelveDataClient(settings.twelve_data_api_key),[]
+    client,trades=create_market_data_client(settings),[]
     for symbol in args.symbols:
         trades += backtest_symbol(symbol.upper(),client.fetch_bars(symbol.upper(),settings.scan_interval,5000),client.fetch_bars(symbol.upper(),settings.confirmation_interval,500))
     pd.DataFrame(trades).to_csv(args.output,index=False); print(json.dumps(statistics(trades),indent=2)); print(f"Trade details written to {args.output}")

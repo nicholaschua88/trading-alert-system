@@ -1,0 +1,250 @@
+"""Local-only JSON API for the Northstar dashboard.
+
+This server records manual decisions and exposes scanner data. It deliberately
+contains no broker client and no order-execution endpoint.
+"""
+import json
+import os
+import re
+import threading
+from dataclasses import asdict
+from datetime import datetime, timezone
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, urlparse
+
+from config import BASE_DIR, settings
+from journal import Journal
+
+HOST, PORT = "127.0.0.1", 8000
+ENV_PATH = BASE_DIR / ".env"
+SECRET_KEYS = {"TWELVE_DATA_API_KEY", "TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID"}
+CONFIG_KEYS = {
+    "provider": "MARKET_DATA_PROVIDER", "moomooHost": "MOOMOO_OPEND_HOST",
+    "moomooPort": "MOOMOO_OPEND_PORT", "extendedHours": "MOOMOO_EXTENDED_HOURS",
+    "account": "ACCOUNT_SIZE_USD", "risk": "RISK_PER_TRADE", "minScore": "MIN_SCORE",
+    "maxPositions": "MAX_OPEN_POSITIONS", "dailyLoss": "MAX_DAILY_LOSS_R",
+    "weeklyLoss": "MAX_WEEKLY_LOSS_R", "cadence": "CADENCE_MINUTES",
+    "apiKey": "TWELVE_DATA_API_KEY", "botToken": "TELEGRAM_BOT_TOKEN", "chatId": "TELEGRAM_CHAT_ID",
+}
+SCAN_STATE = {"status": "idle", "processed": 0, "total": 0, "symbol": None,
+              "qualified": 0, "results": [], "startedAt": None, "finishedAt": None, "error": None}
+
+
+def run_scan_job():
+    from scanner import load_watchlist, scan
+    SCAN_STATE.update(status="running", processed=0, total=len(load_watchlist()), symbol=None,
+                      qualified=0, results=[], startedAt=datetime.now(timezone.utc).isoformat(), finishedAt=None, error=None)
+    try:
+        def progress(processed, total, symbol):
+            SCAN_STATE.update(processed=processed, total=total, symbol=symbol)
+        def result(item):
+            SCAN_STATE["results"] = [*SCAN_STATE["results"], item]
+        qualified = scan(dry_run=True, progress_callback=progress, result_callback=result)
+        SCAN_STATE.update(status="complete", qualified=qualified,
+                          finishedAt=datetime.now(timezone.utc).isoformat())
+    except Exception as error:
+        SCAN_STATE.update(status="error", error=str(error), finishedAt=datetime.now(timezone.utc).isoformat())
+
+
+def read_env():
+    values = {}
+    if ENV_PATH.exists():
+        for line in ENV_PATH.read_text().splitlines():
+            if line and not line.lstrip().startswith("#") and "=" in line:
+                key, value = line.split("=", 1)
+                values[key.strip()] = value.strip()
+    return values
+
+
+def masked(value):
+    return "••••••••" if value else ""
+
+
+def public_config():
+    env = read_env()
+    defaults = {
+        "provider": "moomoo", "moomooHost": "127.0.0.1", "moomooPort": "11111", "extendedHours": "false",
+        "account": "2779.14", "risk": "0.005", "minScore": "4", "maxPositions": "3",
+        "dailyLoss": "2", "weeklyLoss": "5", "cadence": "60", "apiKey": "",
+        "botToken": "", "chatId": "",
+    }
+    for field, key in CONFIG_KEYS.items():
+        if key in env:
+            defaults[field] = masked(env[key]) if key in SECRET_KEYS else env[key]
+    defaults["watchlist"] = settings.watchlist_path.read_text() if settings.watchlist_path.exists() else ""
+    return defaults
+
+
+def validate_config(payload):
+    numeric = {"account": (1, None), "risk": (0.0001, 0.02), "minScore": (1, 5),
+               "maxPositions": (1, 3), "dailyLoss": (0.1, None), "weeklyLoss": (0.1, None),
+               "cadence": (5, None)}
+    for field, (minimum, maximum) in numeric.items():
+        value = float(payload[field])
+        if value < minimum or (maximum is not None and value > maximum):
+            raise ValueError(f"Invalid {field}")
+    symbols = []
+    for raw in str(payload.get("watchlist", "")).splitlines():
+        symbol = raw.strip().upper()
+        if symbol and not re.fullmatch(r"[A-Z][A-Z0-9.-]{0,9}", symbol):
+            raise ValueError(f"Invalid ticker: {symbol}")
+        if symbol and symbol not in symbols:
+            symbols.append(symbol)
+    if not symbols:
+        raise ValueError("Watchlist must contain at least one ticker")
+    if payload.get("provider", "moomoo") not in {"moomoo", "twelve_data"}:
+        raise ValueError("Invalid market-data provider")
+    if payload.get("moomooHost", "127.0.0.1") not in {"127.0.0.1", "localhost"}:
+        raise ValueError("Moomoo OpenD must remain localhost-only")
+    return symbols
+
+
+def save_config(payload):
+    previous = set(line.strip().upper() for line in public_config().get("watchlist", "").splitlines() if line.strip())
+    symbols = validate_config(payload)
+    existing = read_env()
+    for field, key in CONFIG_KEYS.items():
+        value = str(payload.get(field, "")).strip()
+        if key in SECRET_KEYS and (not value or "•" in value):
+            continue
+        existing[key] = value
+    existing.setdefault("MARKET_DATA_PROVIDER", "moomoo")
+    existing.setdefault("MOOMOO_OPEND_HOST", "127.0.0.1")
+    existing.setdefault("MOOMOO_OPEND_PORT", "11111")
+    existing.setdefault("MOOMOO_EXTENDED_HOURS", "false")
+    existing.setdefault("SCAN_INTERVAL", "1h")
+    existing.setdefault("CONFIRMATION_INTERVAL", "1day")
+    ENV_PATH.write_text("".join(f"{key}={value}\n" for key, value in existing.items()))
+    ENV_PATH.chmod(0o600)
+    settings.watchlist_path.write_text("\n".join(symbols) + "\n")
+    added = [symbol for symbol in symbols if symbol not in previous]
+    if added:
+        threading.Thread(target=warm_market_cache, args=(added,), daemon=True).start()
+
+
+def warm_market_cache(symbols=None):
+    from market_data import create_market_data_client
+    from scanner import load_watchlist
+    try:
+        create_market_data_client(settings).warm(symbols or load_watchlist())
+    except Exception as error:
+        print(f"[market cache] {error}")
+
+
+def stats(journal):
+    rows = list(journal.connection.execute("SELECT realized_r FROM trades WHERE status='CLOSED' AND realized_r IS NOT NULL"))
+    values = [float(row[0]) for row in rows]
+    gains, losses = sum(v for v in values if v > 0), -sum(v for v in values if v < 0)
+    equity = peak = drawdown = 0.0
+    for value in values:
+        equity += value; peak = max(peak, equity); drawdown = max(drawdown, peak - equity)
+    return {"trades": len(values), "winRate": sum(v > 0 for v in values) / len(values) if values else 0,
+            "expectancy": sum(values) / len(values) if values else 0,
+            "profitFactor": gains / losses if losses else None, "averageR": sum(values) / len(values) if values else 0,
+            "maxDrawdown": drawdown}
+
+
+def market_bars(symbol, interval):
+    import pandas as pd
+    from market_data import create_market_data_client
+    symbol = symbol.strip().upper()
+    if not re.fullmatch(r"[A-Z][A-Z0-9.-]{0,9}", symbol):
+        raise ValueError("Invalid ticker")
+    if symbol not in set(__import__("scanner").load_watchlist()):
+        raise ValueError("Ticker is not in the watchlist")
+    if interval not in {"1h", "4h", "1day"}:
+        raise ValueError("Interval must be 1h, 4h, or 1day")
+    source_interval = "1h" if interval == "4h" else interval
+    frame = create_market_data_client(settings).fetch_bars(symbol, source_interval, 300)
+    if interval == "4h":
+        frame = frame.copy()
+        frame["session"] = pd.to_datetime(frame["datetime"]).dt.date
+        frame["bucket"] = frame.groupby("session").cumcount() // 4
+        frame = frame.groupby(["session", "bucket"], as_index=False).agg(
+            datetime=("datetime", "first"), open=("open", "first"), high=("high", "max"),
+            low=("low", "min"), close=("close", "last"), volume=("volume", "sum"))
+    frame["ema20"] = frame["close"].ewm(span=20, adjust=False).mean()
+    frame["ema50"] = frame["close"].ewm(span=50, adjust=False).mean()
+    columns = ["datetime", "open", "high", "low", "close", "volume", "ema20", "ema50"]
+    return [{key: (str(row[key]) if key == "datetime" else float(row[key])) for key in columns}
+            for _, row in frame.tail(80).iterrows()]
+
+
+class Handler(BaseHTTPRequestHandler):
+    def _send(self, status, payload):
+        body = json.dumps(payload, default=str).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Access-Control-Allow-Origin", "http://localhost:3000")
+        self.send_header("Access-Control-Allow-Methods", "GET,POST,PUT,OPTIONS")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type")
+        self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
+
+    def do_OPTIONS(self): self._send(204, {})
+
+    def _body(self):
+        length = int(self.headers.get("Content-Length", "0"))
+        return json.loads(self.rfile.read(length) or b"{}")
+
+    def do_GET(self):
+        journal = Journal(settings.database_path); parsed = urlparse(self.path); path = parsed.path
+        if path == "/api/status":
+            cfg = public_config(); open_count = len(journal.open_trades())
+            return self._send(200, {"mode": "MANUAL", "equity": float(cfg["account"]),
+                "riskPerTrade": float(cfg["risk"]), "openPositions": open_count,
+                "maxPositions": int(float(cfg["maxPositions"])), "watchlistCount": len(cfg["watchlist"].splitlines())})
+        if path == "/api/config": return self._send(200, public_config())
+        if path == "/api/positions": return self._send(200, [dict(row) for row in journal.open_trades()])
+        if path == "/api/journal":
+            rows = journal.connection.execute("SELECT * FROM trades ORDER BY entry_time DESC")
+            return self._send(200, [dict(row) for row in rows])
+        if path == "/api/statistics": return self._send(200, stats(journal))
+        if path == "/api/scans/latest": return self._send(200, SCAN_STATE)
+        if path == "/api/market-data":
+            try:
+                query = parse_qs(parsed.query)
+                return self._send(200, {"bars": market_bars(query.get("symbol", [""])[0], query.get("interval", ["1h"])[0])})
+            except (ValueError, RuntimeError) as error:
+                return self._send(400, {"error": str(error)})
+        return self._send(404, {"error": "Not found"})
+
+    def do_PUT(self):
+        if urlparse(self.path).path != "/api/config": return self._send(404, {"error": "Not found"})
+        try: save_config(self._body()); self._send(200, {"ok": True, "config": public_config()})
+        except (ValueError, KeyError) as error: self._send(400, {"error": str(error)})
+
+    def do_POST(self):
+        journal = Journal(settings.database_path); path = urlparse(self.path).path; payload = self._body()
+        if path == "/api/scans":
+            if SCAN_STATE["status"] in {"starting", "running"}:
+                return self._send(409, {"error": "A scan is already running", "scan": SCAN_STATE})
+            SCAN_STATE.update(status="starting", processed=0, total=0, symbol=None,
+                              qualified=0, results=[], startedAt=datetime.now(timezone.utc).isoformat(),
+                              finishedAt=None, error=None)
+            threading.Thread(target=run_scan_job, daemon=True).start()
+            return self._send(202, {"ok": True, "scan": SCAN_STATE})
+        if path == "/api/positions":
+            try:
+                entry, stop, t1, t2, shares = (float(payload[k]) for k in ("entry_price", "stop_loss", "target1", "target2", "shares"))
+                if not stop < entry < t1 <= t2 or shares < 1: raise ValueError("Require stop < entry < TP1 <= TP2 and shares >= 1")
+                allowed, reason = journal.can_open(settings.max_positions, settings.max_daily_loss_r, settings.max_weekly_loss_r)
+                if not allowed: raise ValueError(reason)
+                journal.connection.execute("INSERT INTO trades(symbol,entry_time,entry_price,stop_loss,target1,target2,shares,status) VALUES(?,?,?,?,?,?,?,'OPEN')",
+                    (str(payload["symbol"]).upper(), datetime.now(timezone.utc).isoformat(), entry, stop, t1, t2, int(shares)))
+                journal.connection.commit(); return self._send(201, {"ok": True})
+            except (ValueError, KeyError) as error: return self._send(400, {"error": str(error)})
+        match = re.fullmatch(r"/api/positions/(\d+)/close", path)
+        if match:
+            try: return self._send(200, {"realized_r": journal.close_trade(int(match.group(1)), float(payload["price"]), str(payload.get("reason", "manual")))})
+            except (ValueError, KeyError) as error: return self._send(400, {"error": str(error)})
+        return self._send(404, {"error": "Not found"})
+
+    def log_message(self, format, *args):
+        print(f"[dashboard] {format % args}")
+
+
+if __name__ == "__main__":
+    print(f"Northstar local API: http://{HOST}:{PORT}")
+    threading.Thread(target=warm_market_cache, daemon=True).start()
+    ThreadingHTTPServer((HOST, PORT), Handler).serve_forever()

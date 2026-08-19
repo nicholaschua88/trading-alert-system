@@ -2,31 +2,61 @@
 
 import { useEffect, useState } from "react";
 
-const chart = [196,194,198,201,199,204,207,205,211,214,212,216,220,218,224,227,225,230,232,229,235,238,236,241,244,242,247,251,249,255,258,256,261,264,262,268];
+const API = "http://127.0.0.1:8000/api";
+type Trade = {id:number;symbol:string;entry_time:string;entry_price:number;stop_loss:number;target1:number;target2:number;shares:number;status:string;exit_price?:number;exit_reason?:string;realized_r?:number};
+type Stats = {trades:number;winRate:number;expectancy:number;profitFactor:number|null;averageR:number;maxDrawdown:number};
+type ScanResult = {ticker:string;score:number|null;dailyConfirmed:boolean;decision:"LONG"|"WAIT";price:number|null;signals:string[];timestamp:string|null;error:string|null};
+type Bar = {datetime:string;open:number;high:number;low:number;close:number;volume:number;ema20:number;ema50:number};
 
-function Sparkline() {
-  const min = Math.min(...chart), max = Math.max(...chart);
-  const points = chart.map((v,i)=>`${(i/(chart.length-1))*100},${92-((v-min)/(max-min))*72}`).join(" ");
+const parseWatchlist=(text:string)=>Array.from(new Set(text.split("\n").map(line=>line.split("#",1)[0].trim().toUpperCase()).filter(Boolean)));
+
+function MarketChart({bars,kind}:{bars:Bar[];kind:"line"|"candles"}) {
+  if(!bars.length)return <div className="chart-wrap chart-empty">Loading market history…</div>;
+  const low=Math.min(...bars.flatMap(b=>[b.low,b.ema20,b.ema50])),high=Math.max(...bars.flatMap(b=>[b.high,b.ema20,b.ema50])),range=high-low||1;
+  const y=(value:number)=>94-((value-low)/range)*84;
+  const points=bars.map((bar,i)=>`${((i+.5)/bars.length)*100},${y(bar.close)}`).join(" ");
+  const emaPoints=(values:number[])=>values.map((value,i)=>`${((i+.5)/bars.length)*100},${y(value)}`).join(" ");
+  const ema20=emaPoints(bars.map(bar=>bar.ema20)),ema50=emaPoints(bars.map(bar=>bar.ema50));
+  const width=Math.max(.25,70/bars.length);
+  const labels=[bars[0],bars[Math.floor(bars.length/2)],bars[bars.length-1]].map(bar=>new Date(bar.datetime).toLocaleString([],{month:"short",day:"numeric",hour:"numeric"}));
   return <div className="chart-wrap">
-    <div className="price-tag">$268.14</div>
-    <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-label="NVDA one hour price chart">
+    <div className="price-tag">${bars.at(-1)!.close.toFixed(2)}</div>
+    <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-label={`${kind} price chart`}>
       <defs><linearGradient id="fill" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor="#64d98b" stopOpacity=".25"/><stop offset="1" stopColor="#64d98b" stopOpacity="0"/></linearGradient></defs>
-      <polygon points={`0,100 ${points} 100,100`} fill="url(#fill)"/><polyline points={points} fill="none" stroke="#64d98b" strokeWidth="1.2" vectorEffect="non-scaling-stroke"/>
+      {kind==="line"?<><polygon points={`0,100 ${points} 100,100`} fill="url(#fill)"/><polyline points={points} fill="none" stroke="#39b96b" strokeWidth="1.2" vectorEffect="non-scaling-stroke"/></>:bars.map((bar,i)=>{const x=((i+.5)/bars.length)*100,up=bar.close>=bar.open,color=up?"#2fa45d":"#d05252";return <g key={bar.datetime}><line x1={x} x2={x} y1={y(bar.high)} y2={y(bar.low)} stroke={color} strokeWidth=".55" vectorEffect="non-scaling-stroke"/><rect x={x-width/2} y={Math.min(y(bar.open),y(bar.close))} width={width} height={Math.max(.7,Math.abs(y(bar.open)-y(bar.close)))} fill={color} stroke={color} strokeWidth=".35" vectorEffect="non-scaling-stroke"/></g>})}
+      <polyline points={ema20} fill="none" stroke="#4f91cf" strokeWidth="1.1" vectorEffect="non-scaling-stroke"/>
+      <polyline points={ema50} fill="none" stroke="#68766e" strokeWidth="1.1" vectorEffect="non-scaling-stroke"/>
     </svg>
-    <div className="axis"><span>10 AM</span><span>12 PM</span><span>2 PM</span><span>4 PM</span></div>
+    <div className="axis">{labels.map(label=><span key={label}>{label}</span>)}</div>
   </div>
 }
 
 export default function Home() {
   const [tab,setTab]=useState("Overview");
   const [symbol,setSymbol]=useState("NVDA");
+  const [timeframe,setTimeframe]=useState<"1h"|"4h"|"1day">("1h");
+  const [chartKind,setChartKind]=useState<"line"|"candles">("line");
+  const [bars,setBars]=useState<Bar[]>([]);
   const [scanState,setScanState]=useState("Run market scan");
   const [saved,setSaved]=useState(false);
-  const [config,setConfig]=useState({account:"2779.14",risk:"0.005",minScore:"4",maxPositions:"3",dailyLoss:"2",weeklyLoss:"5",cadence:"60",apiKey:"",botToken:"",chatId:"",watchlist:"AAPL\nMSFT\nNVDA\nAMZN\nMETA\nGOOG\nAVGO\nTSLA\nAMD\nSPY\nQQQ"});
-  useEffect(()=>{const value=window.localStorage.getItem("northstar-config");if(value)setConfig(JSON.parse(value))},[]);
-  const saveConfig=()=>{window.localStorage.setItem("northstar-config",JSON.stringify(config));setSaved(true);setTimeout(()=>setSaved(false),2200)};
-  const exportEnv=()=>{const text=`TWELVE_DATA_API_KEY=${config.apiKey}\nTELEGRAM_BOT_TOKEN=${config.botToken}\nTELEGRAM_CHAT_ID=${config.chatId}\nACCOUNT_SIZE_USD=${config.account}\nRISK_PER_TRADE=${config.risk}\nMIN_SCORE=${config.minScore}\nMAX_OPEN_POSITIONS=${config.maxPositions}\nMAX_DAILY_LOSS_R=${config.dailyLoss}\nMAX_WEEKLY_LOSS_R=${config.weeklyLoss}\nSCAN_INTERVAL=1h\nCONFIRMATION_INTERVAL=1day\nCADENCE_MINUTES=${config.cadence}\n`;const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([text],{type:"text/plain"}));a.download=".env";a.click();URL.revokeObjectURL(a.href)};
-  const runScan=()=>{setScanState("Scanning 31 symbols…");setTimeout(()=>setScanState("Scan complete · 1 setup"),1800);setTimeout(()=>setScanState("Run market scan"),4500)};
+  const [apiOnline,setApiOnline]=useState(false);
+  const [scanResults,setScanResults]=useState<ScanResult[]>([]);
+  const [positions,setPositions]=useState<Trade[]>([]);
+  const [trades,setTrades]=useState<Trade[]>([]);
+  const [stats,setStats]=useState<Stats>({trades:0,winRate:0,expectancy:0,profitFactor:null,averageR:0,maxDrawdown:0});
+  const [config,setConfig]=useState({provider:"moomoo",moomooHost:"127.0.0.1",moomooPort:"11111",extendedHours:"false",account:"2779.14",risk:"0.005",minScore:"4",maxPositions:"3",dailyLoss:"2",weeklyLoss:"5",cadence:"60",apiKey:"",botToken:"",chatId:"",watchlist:"AAPL\nMSFT\nNVDA\nAMZN\nMETA\nGOOG\nAVGO\nTSLA\nAMD\nSPY\nQQQ"});
+  const watchlistSymbols=parseWatchlist(config.watchlist);
+  const resultByTicker=new Map(scanResults.map(result=>[result.ticker.trim().toUpperCase(),result]));
+  const selectedResult=resultByTicker.get(symbol.trim().toUpperCase());
+  const signalCriteria=["EMA trend","RSI(14)","MACD","Bollinger Bands","Volume"];
+  const rankedWatchlist=scanResults.filter(result=>watchlistSymbols.includes(result.ticker.trim().toUpperCase())).sort((a,b)=>Number(b.decision==="LONG")-Number(a.decision==="LONG")||(b.score??-1)-(a.score??-1)||Number(b.dailyConfirmed)-Number(a.dailyConfirmed)||a.ticker.localeCompare(b.ticker));
+  const scannerSymbols=[...rankedWatchlist.map(result=>result.ticker),...watchlistSymbols.filter(ticker=>!resultByTicker.has(ticker))];
+  const refreshData=async()=>{try{const [c,p,j,s,scan]=await Promise.all([fetch(`${API}/config`),fetch(`${API}/positions`),fetch(`${API}/journal`),fetch(`${API}/statistics`),fetch(`${API}/scans/latest`)]);if(!c.ok)throw new Error();setConfig(await c.json());setPositions(await p.json());setTrades(await j.json());setStats(await s.json());const latest=await scan.json();setScanResults(latest.results??[]);setApiOnline(true)}catch{setApiOnline(false)}};
+  useEffect(()=>{refreshData()},[]);
+  useEffect(()=>{let active=true;setBars([]);fetch(`${API}/market-data?symbol=${encodeURIComponent(symbol)}&interval=${timeframe}`).then(async response=>{if(!response.ok)throw new Error((await response.json()).error);return response.json()}).then(data=>{if(active)setBars(data.bars)}).catch(error=>console.error("Chart data:",error));return()=>{active=false}},[symbol,timeframe]);
+  const saveConfig=async()=>{try{const response=await fetch(`${API}/config`,{method:"PUT",headers:{"Content-Type":"application/json"},body:JSON.stringify(config)});if(!response.ok)throw new Error((await response.json()).error);setConfig((await response.json()).config);setSaved(true);setApiOnline(true);setTimeout(()=>setSaved(false),2200)}catch(error){setSaved(false);alert(`Configuration was not saved: ${error}`)}};
+  const exportEnv=()=>{const text=`MARKET_DATA_PROVIDER=${config.provider}\nMOOMOO_OPEND_HOST=${config.moomooHost}\nMOOMOO_OPEND_PORT=${config.moomooPort}\nMOOMOO_EXTENDED_HOURS=${config.extendedHours}\nTWELVE_DATA_API_KEY=${config.apiKey}\nTELEGRAM_BOT_TOKEN=${config.botToken}\nTELEGRAM_CHAT_ID=${config.chatId}\nACCOUNT_SIZE_USD=${config.account}\nRISK_PER_TRADE=${config.risk}\nMIN_SCORE=${config.minScore}\nMAX_OPEN_POSITIONS=${config.maxPositions}\nMAX_DAILY_LOSS_R=${config.dailyLoss}\nMAX_WEEKLY_LOSS_R=${config.weeklyLoss}\nSCAN_INTERVAL=1h\nCONFIRMATION_INTERVAL=1day\nCADENCE_MINUTES=${config.cadence}\n`;const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([text],{type:"text/plain"}));a.download=".env";a.click();URL.revokeObjectURL(a.href)};
+  const runScan=async()=>{try{const response=await fetch(`${API}/scans`,{method:"POST",headers:{"Content-Type":"application/json"},body:"{}"});if(!response.ok&&response.status!==409)throw new Error((await response.json()).error);setScanResults([]);setScanState("Starting scan…");const timer=window.setInterval(async()=>{try{const scan=await (await fetch(`${API}/scans/latest`)).json();setScanResults(scan.results??[]);if(scan.status==="starting")setScanState("Connecting to Moomoo OpenD…");else if(scan.status==="running")setScanState(`Scanning ${scan.processed}/${scan.total}${scan.symbol?` · ${scan.symbol}`:""}`);else{window.clearInterval(timer);setScanState(scan.status==="complete"?`Complete · ${scan.qualified} LONG`:`Scan failed${scan.error?` · ${scan.error}`:""}`);setTimeout(()=>setScanState("Run market scan"),5000)}}catch{window.clearInterval(timer);setScanState("API disconnected")}},1500)}catch(error){setScanState(`Unable to scan`);console.error(error)}};
   return <main>
     <aside>
       <div className="brand"><div className="brand-mark">N</div><div><strong>Northstar</strong><small>Trading alerts</small></div></div>
@@ -36,8 +66,24 @@ export default function Home() {
     </aside>
     <section className="content">
       <header><div><p className="eyebrow">Wednesday, 19 August</p><h1>{tab}</h1></div><div className="header-actions"><button className="icon-btn">◌</button><button className="scan-btn" onClick={runScan}><span>▶</span> {scanState}</button></div></header>
-      <div className="status-strip"><span className="pulse"/><strong>Scanner ready</strong><span>1H entries · Daily confirmation · 31 symbols</span><time>Next scan in 42 min</time></div>
-      {tab==="Configuration" ? <div className="config-layout">
+      <div className={`status-strip ${apiOnline?"":"offline"}`}><span className="pulse"/><strong>{apiOnline?"Local API connected":"Local API offline"}</strong><span>1H entries · Daily confirmation · {watchlistSymbols.length} symbols</span><time>Manual execution only</time></div>
+      {tab==="Scanner" ? <div className="workspace-page">
+        <article className="panel page-intro"><div><p className="eyebrow">1H + DAILY CONFIRMATION</p><h2>Setup scanner</h2><p>Ranked results will appear here after a real Moomoo OpenD scan. Only setups meeting the configured confluence threshold can produce a LONG alert.</p></div><button className="primary" onClick={runScan}>▶ {scanState}</button></article>
+        <article className="panel data-table"><div className="panel-head"><div><p className="eyebrow">CURRENT UNIVERSE</p><h2>{watchlistSymbols.length} configured symbols</h2></div><span className="manual-pill">No broker orders</span></div>
+          <div className="table-row table-head"><span>Ticker</span><span>1H score</span><span>Daily</span><span>Decision</span></div>
+          {scannerSymbols.map(ticker=>{const result=resultByTicker.get(ticker);return <div className="table-row" key={ticker}><strong>{ticker}</strong><span title={result?.signals.join(", ")}>{result?.error?"Data error":result?`${result.score}/5${result.price?` · $${result.price.toFixed(2)}`:""}`:"Not scanned"}</span><span>{result?result.dailyConfirmed?"Confirmed":"Not confirmed":"—"}</span>{result?<em className={result.decision==="LONG"?"long":"wait"}>{result.decision}</em>:<em>—</em>}</div>})}
+        </article>
+      </div> : tab==="Positions" ? <div className="workspace-page">
+        <article className="panel page-intro"><div><p className="eyebrow">MANUALLY RECORDED</p><h2>Open positions</h2><p>These records mirror trades you entered yourself. Alerts never submit or modify an order at eToro.</p></div><span className="manual-pill">{positions.length} / {config.maxPositions} open</span></article>
+        <article className="panel data-table"><div className="table-row positions-head"><span>Symbol</span><span>Entry</span><span>Stop</span><span>TP1</span><span>TP2</span><span>Shares</span></div>
+          {positions.length?positions.map(p=><div className="table-row positions-head" key={p.id}><strong>{p.symbol}</strong><span>${p.entry_price.toFixed(2)}</span><span>${p.stop_loss.toFixed(2)}</span><span>${p.target1.toFixed(2)}</span><span>${p.target2.toFixed(2)}</span><span>{p.shares}</span></div>):<div className="empty-state"><strong>No open positions</strong><p>Record a position with the journal CLI after executing it manually.</p></div>}
+        </article>
+      </div> : tab==="Journal" ? <div className="workspace-page">
+        <div className="journal-stats">{[["Trades",stats.trades.toString()],["Win rate",`${(stats.winRate*100).toFixed(1)}%`],["Expectancy",`${stats.expectancy.toFixed(2)}R`],["Profit factor",stats.profitFactor?.toFixed(2)??"—"],["Max drawdown",`${stats.maxDrawdown.toFixed(2)}R`]].map(([label,value])=><article className="panel" key={label}><span>{label}</span><strong>{value}</strong></article>)}</div>
+        <article className="panel data-table"><div className="panel-head"><div><p className="eyebrow">TRADE HISTORY</p><h2>Journal</h2></div></div><div className="table-row journal-head"><span>Symbol</span><span>Status</span><span>Entry</span><span>Exit</span><span>Result</span></div>
+          {trades.length?trades.map(t=><div className="table-row journal-head" key={t.id}><strong>{t.symbol}</strong><span>{t.status}</span><span>${t.entry_price.toFixed(2)}</span><span>{t.exit_price?`$${t.exit_price.toFixed(2)}`:"—"}</span><b className={(t.realized_r??0)>=0?"positive":"negative"}>{t.realized_r==null?"Open":`${t.realized_r.toFixed(2)}R`}</b></div>):<div className="empty-state"><strong>No journal entries yet</strong><p>Completed and open manual trades will appear here.</p></div>}
+        </article>
+      </div> : tab==="Configuration" ? <div className="config-layout">
         <article className="panel config-main"><div className="config-title"><div><p className="eyebrow">SYSTEM SETTINGS</p><h2>Strategy configuration</h2><p>Saved on this device. Export the finished file into the project to activate these values.</p></div><span className="manual-pill">Manual alerts only</span></div>
           <div className="form-section"><h3>Account & risk</h3><div className="form-grid">
             <label><span>Active account equity <b>USD</b></span><input value={config.account} onChange={e=>setConfig({...config,account:e.target.value})}/><small>eToro active-trading capital only</small></label>
@@ -47,16 +93,18 @@ export default function Home() {
             <label><span>Daily loss limit <b>R</b></span><input value={config.dailyLoss} onChange={e=>setConfig({...config,dailyLoss:e.target.value})}/></label>
             <label><span>Weekly loss limit <b>R</b></span><input value={config.weeklyLoss} onChange={e=>setConfig({...config,weeklyLoss:e.target.value})}/></label>
           </div></div>
-          <div className="form-section"><h3>Data & Telegram</h3><div className="form-grid">
-            <label className="full"><span>Twelve Data API key</span><input type="password" placeholder="Paste API key" value={config.apiKey} onChange={e=>setConfig({...config,apiKey:e.target.value})}/></label>
+          <div className="form-section"><h3>Market data & Telegram</h3><div className="form-grid">
+            <label><span>Market-data provider</span><select value={config.provider} onChange={e=>setConfig({...config,provider:e.target.value})}><option value="moomoo">Moomoo OpenD</option><option value="twelve_data">Twelve Data fallback</option></select></label>
+            <label><span>OpenD connection</span><div className="locked">{config.moomooHost}:{config.moomooPort} · localhost only</div></label>
+            {config.provider==="twelve_data"&&<label className="full"><span>Twelve Data API key</span><input type="password" placeholder="Paste fallback API key" value={config.apiKey} onChange={e=>setConfig({...config,apiKey:e.target.value})}/></label>}
             <label><span>Telegram bot token</span><input type="password" placeholder="123456:••••••••" value={config.botToken} onChange={e=>setConfig({...config,botToken:e.target.value})}/></label>
             <label><span>Telegram chat ID</span><input placeholder="Your chat ID" value={config.chatId} onChange={e=>setConfig({...config,chatId:e.target.value})}/></label>
             <label><span>Scan cadence <b>MINUTES</b></span><input type="number" value={config.cadence} onChange={e=>setConfig({...config,cadence:e.target.value})}/></label>
             <label><span>Timeframes</span><div className="locked">1 hour entries + Daily confirmation</div></label>
           </div></div>
-          <div className="config-actions"><span>{saved?"✓ Configuration saved on this device":"Secrets stay masked in the interface."}</span><button className="secondary" onClick={exportEnv}>Export .env</button><button className="primary" onClick={saveConfig}>Save configuration</button></div>
+          <div className="config-actions"><span>{saved?"✓ Saved to the local project":"Secrets are never returned unmasked."}</span><button className="secondary" onClick={exportEnv}>Export .env</button><button className="primary" onClick={saveConfig} disabled={!apiOnline}>Save configuration</button></div>
         </article>
-        <article className="panel config-side"><p className="eyebrow">US STOCK UNIVERSE</p><h2>Watchlist</h2><p>One ticker per line. Only strong setups produce alerts.</p><textarea value={config.watchlist} onChange={e=>setConfig({...config,watchlist:e.target.value})}/><div className="ticker-count"><strong>{config.watchlist.split("\n").filter(Boolean).length}</strong><span>symbols configured</span></div><div className="notice"><b>Tiger remains protected</b><p>Only eToro equity is used for sizing. This interface cannot connect to a broker or execute an order.</p></div></article>
+        <article className="panel config-side"><p className="eyebrow">US STOCK UNIVERSE</p><h2>Watchlist</h2><p>One ticker per line. Only strong setups produce alerts.</p><textarea value={config.watchlist} onChange={e=>setConfig({...config,watchlist:e.target.value})}/><div className="ticker-count"><strong>{watchlistSymbols.length}</strong><span>symbols configured</span></div><div className="notice"><b>Tiger remains protected</b><p>Only eToro equity is used for sizing. This interface cannot connect to a broker or execute an order.</p></div></article>
       </div> : <>
       <div className="metrics">
         <article><div><span>Account equity</span><em>ETORO</em></div><strong>$2,779.14</strong><small>Active trading only</small></article>
@@ -66,21 +114,20 @@ export default function Home() {
       </div>
       <div className="grid">
         <article className="panel market">
-          <div className="panel-head"><div><p className="eyebrow">SELECTED MARKET</p><h2>{symbol} <span>{symbol==="NVDA"?"NVIDIA":symbol==="AAPL"?"Apple":"Microsoft"}</span></h2></div><div className="quote"><strong>{symbol==="NVDA"?"$268.14":symbol==="AAPL"?"$231.42":"$522.08"}</strong><span>+2.84% today</span></div></div>
-          <div className="timeframes"><button className="selected">1H</button><button>4H</button><button>1D</button><span>Daily trend <b>Confirmed</b></span></div>
-          <Sparkline/>
+          <div className="panel-head"><div><p className="eyebrow">SELECTED MARKET</p><h2>{symbol}</h2></div><div className="quote"><strong>{bars.length?`$${bars.at(-1)!.close.toFixed(2)}`:"—"}</strong><span>Cached Moomoo data</span></div></div>
+          <div className="timeframes">{([['1h','1H'],['4h','4H'],['1day','1D']] as const).map(([value,label])=><button key={value} className={timeframe===value?"selected":""} onClick={()=>setTimeframe(value)}>{label}</button>)}<div className="chart-toggle"><button className={chartKind==="line"?"selected":""} onClick={()=>setChartKind("line")}>Line</button><button className={chartKind==="candles"?"selected":""} onClick={()=>setChartKind("candles")}>Candles</button></div></div>
+          <MarketChart bars={bars} kind={chartKind}/>
           <div className="legend"><span><i className="green"/>Price</span><span><i className="blue"/>EMA 20</span><span><i className="slate"/>EMA 50</span></div>
         </article>
         <article className="panel setup">
-          <div className="panel-head"><div><p className="eyebrow">TOP SETUP</p><h2>High confluence</h2></div><span className="long">LONG</span></div>
-          <div className="score"><div><strong>4</strong><span>/5</span></div><p>Signal score<small>Daily confirmation passed</small></p></div>
-          <div className="signals">{[["EMA trend",true],["RSI (14)",true],["MACD",true],["Bollinger Bands",true],["Volume",false]].map(([n,ok])=><div key={String(n)}><span className={ok?"check":"miss"}>{ok?"✓":"×"}</span>{n}<b>{ok?"Passed":"Waiting"}</b></div>)}</div>
-          <button className="review">Review setup →</button>
+          <div className="panel-head"><div><p className="eyebrow">SELECTED SETUP · {symbol}</p><h2>{!selectedResult?"Not scanned":selectedResult.decision==="LONG"?"High confluence":"Monitoring"}</h2></div>{selectedResult?<span className={selectedResult.decision==="LONG"?"long":"wait"}>{selectedResult.decision}</span>:<span className="wait">—</span>}</div>
+          <div className="score"><div><span className="score-fraction"><strong>{selectedResult?.score??"—"}</strong><small>/5</small></span></div><p>Signal score<small>{!selectedResult?"Run a scan for current criteria":selectedResult.dailyConfirmed?"Daily confirmation passed":"Daily confirmation not passed"}</small></p></div>
+          <div className="signals">{signalCriteria.map(name=>{const passed=selectedResult?.signals.includes(name)??false;return <div key={name}><span className={passed?"check":"miss"}>{passed?"✓":"×"}</span>{name}<b>{!selectedResult?"Not scanned":passed?"Passed":"Waiting"}</b></div>})}</div>
         </article>
         <article className="panel watch">
-          <div className="panel-head"><div><p className="eyebrow">WATCHLIST</p><h2>Market candidates</h2></div><button>View all</button></div>
+          <div className="panel-head"><div><p className="eyebrow">WATCHLIST · SCORE RANKED</p><h2>Market candidates</h2></div><button onClick={()=>setTab("Scanner")}>View all</button></div>
           <div className="watch-row headings"><span>Symbol</span><span>Price</span><span>Score</span><span>State</span></div>
-          {[["NVDA","$268.14","4/5","LONG"],["AAPL","$231.42","3/5","WAIT"],["MSFT","$522.08","3/5","WAIT"],["META","$774.16","2/5","WAIT"]].map((r,i)=><button className="watch-row" onClick={()=>setSymbol(r[0])} key={r[0]}><span><b>{r[0]}</b><small>{["NVIDIA","Apple","Microsoft","Meta"][i]}</small></span><span>{r[1]}</span><span><i className={`score-dot s${r[2][0]}`}/>{r[2]}</span><span><em className={r[3]==="LONG"?"long":"wait"}>{r[3]}</em></span></button>)}
+          {rankedWatchlist.length?rankedWatchlist.slice(0,5).map(result=><button className="watch-row" onClick={()=>setSymbol(result.ticker)} key={result.ticker}><span><b>{result.ticker}</b><small>{result.dailyConfirmed?"Daily confirmed":"Daily not confirmed"}</small></span><span>{result.price?`$${result.price.toFixed(2)}`:"—"}</span><span><i className={`score-dot s${result.score??0}`}/>{result.score==null?"—":`${result.score}/5`}</span><span><em className={result.decision==="LONG"?"long":"wait"}>{result.decision}</em></span></button>):<div className="empty-state"><strong>Run a market scan</strong><p>Latest results will be ranked with 5/5 scores first.</p></div>}
         </article>
         <article className="panel risk"><div className="panel-head"><div><p className="eyebrow">RISK GUARDRAILS</p><h2>Protected by design</h2></div><span className="shield">◇</span></div>
           <div className="riskline"><span>Daily loss</span><b>$0.00 / $27.79</b></div><div className="bar"><i style={{width:"0%"}}/></div>

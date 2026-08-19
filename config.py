@@ -18,6 +18,10 @@ def _int(name: str, default: int) -> int:
 
 @dataclass(frozen=True)
 class Settings:
+    market_data_provider: str = os.getenv("MARKET_DATA_PROVIDER", "moomoo").lower()
+    moomoo_host: str = os.getenv("MOOMOO_OPEND_HOST", "127.0.0.1")
+    moomoo_port: int = _int("MOOMOO_OPEND_PORT", 11111)
+    moomoo_extended_hours: bool = os.getenv("MOOMOO_EXTENDED_HOURS", "false").lower() in {"1", "true", "yes"}
     twelve_data_api_key: str = os.getenv("TWELVE_DATA_API_KEY", "")
     telegram_bot_token: str = os.getenv("TELEGRAM_BOT_TOKEN", "")
     telegram_chat_id: str = os.getenv("TELEGRAM_CHAT_ID", "")
@@ -44,6 +48,8 @@ class Settings:
             raise ValueError("ACCOUNT_SIZE_USD must be positive and RISK_PER_TRADE must be in (0, 0.02]")
         if not 1 <= self.min_score <= 5 or self.max_positions < 1:
             raise ValueError("MIN_SCORE must be 1..5 and MAX_OPEN_POSITIONS must be positive")
+        if self.market_data_provider not in {"moomoo", "twelve_data"}:
+            raise ValueError("MARKET_DATA_PROVIDER must be moomoo or twelve_data")
 
 
 settings = Settings()

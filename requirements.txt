@@ -4,3 +4,4 @@ requests>=2.32
 python-dotenv>=1.0
 schedule>=1.2
 pytest>=8.0
+moomoo-api>=10.10

@@ -1,0 +1,28 @@
+.score > div {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.score > div .score-fraction {
+  position: static;
+  inset: auto;
+  display: inline-flex;
+  align-items: baseline;
+  justify-content: center;
+  gap: 2px;
+  line-height: 1;
+}
+
+.score > div .score-fraction strong {
+  position: static;
+  transform: none;
+  line-height: 1;
+}
+
+.score > div .score-fraction small {
+  display: inline;
+  margin: 0;
+  color: var(--muted);
+  font: 400 8px/1 Arial, sans-serif;
+}
