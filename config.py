@@ -25,7 +25,7 @@ class Settings:
     twelve_data_api_key: str = os.getenv("TWELVE_DATA_API_KEY", "")
     telegram_bot_token: str = os.getenv("TELEGRAM_BOT_TOKEN", "")
     telegram_chat_id: str = os.getenv("TELEGRAM_CHAT_ID", "")
-    account_size: float = _float("ACCOUNT_SIZE_USD", 2779.14)
+    account_size: float = _float("ACCOUNT_SIZE_USD", 2856.74)
     risk_per_trade: float = _float("RISK_PER_TRADE", 0.005)
     min_score: int = _int("MIN_SCORE", 4)
     max_alerts: int = _int("MAX_ALERTS_PER_SCAN", 5)
@@ -35,6 +35,7 @@ class Settings:
     scan_interval: str = os.getenv("SCAN_INTERVAL", "1h")
     confirmation_interval: str = os.getenv("CONFIRMATION_INTERVAL", "1day")
     cadence_minutes: int = _int("CADENCE_MINUTES", 60)
+    auto_scan_enabled: bool = os.getenv("AUTO_SCAN_ENABLED", "true").lower() in {"1", "true", "yes"}
     atr_multiplier: float = _float("ATR_STOP_MULTIPLIER", 1.5)
     swing_lookback: int = _int("SWING_LOOKBACK", 10)
     target1_r: float = _float("TARGET1_R", 2.0)

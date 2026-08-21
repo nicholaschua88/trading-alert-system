@@ -7,3 +7,6 @@ __pycache__/
 *.db
 backtest_trades.csv
 trade_journal.csv
+data/latest_scan.json
+.northstar-local.pid
+northstar-local.log

@@ -16,3 +16,9 @@
   color: var(--muted);
   font-size: 11px;
 }
+
+.page-intro .last-scan-note {
+  margin-top: 8px;
+  color: #39704c;
+  font-weight: 700;
+}

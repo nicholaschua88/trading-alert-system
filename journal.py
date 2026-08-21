@@ -107,14 +107,14 @@ class Journal:
         self.connection.commit()
         return count
 
-    def close_trade(self, trade_id: int, price: float, reason: str) -> float:
+    def close_trade(self, trade_id: int, price: float, reason: str, exit_time: Optional[str] = None) -> float:
         trade = self.connection.execute("SELECT * FROM trades WHERE id=? AND status='OPEN'", (trade_id,)).fetchone()
         if trade is None:
             raise ValueError("Open trade not found")
         initial_risk = trade["entry_price"] - trade["stop_loss"]
         realized_r = (price - trade["entry_price"]) / initial_risk
         self.connection.execute("""UPDATE trades SET status='CLOSED',exit_time=?,exit_price=?,exit_reason=?,realized_r=?
-            WHERE id=?""", (datetime.now(timezone.utc).isoformat(), price, reason, realized_r, trade_id))
+            WHERE id=?""", (exit_time or datetime.now(timezone.utc).isoformat(), price, reason, realized_r, trade_id))
         self.connection.commit()
         return realized_r
 

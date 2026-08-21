@@ -29,6 +29,8 @@ Install and sign in to Moomoo OpenD, leaving its quote service on `127.0.0.1:111
 
 Historical 1H and daily bars are cached as CSV files under `data/market/`. The local API warms this cache at startup and downloads newly added watchlist symbols after configuration is saved. Hourly files refresh after 30 minutes and daily files after 6 hours; cached history remains usable if the provider is temporarily unavailable.
 
+With `AUTO_SCAN_ENABLED=true`, the local API runs the complete read-only scan shortly after each completed hourly candle during the US regular session (America/New_York time). The dashboard button remains available for an immediate on-demand scan. The scheduler only runs while `start-local.sh` is running and never places broker orders.
+
 ## Scan and schedule
 
 ```bash
@@ -46,6 +48,8 @@ The dashboard and its private local API can be started together:
 ```
 
 Then open `http://localhost:3000`. Scanner, Positions, Journal, and Configuration have separate views. The API binds only to `127.0.0.1:8000`; it records manual trades and configuration but has no broker/order endpoints.
+
+On macOS, you can also double-click `Start Northstar.command` in Finder. It starts both services and opens the dashboard. Double-click `Stop Northstar.command` to stop them. Runtime output is written to `northstar-local.log`.
 
 Alerts include LONG/EXIT, score and passed signals, entry zone, stop, two targets, R:R, share quantity, maximum risk, explanation, timestamp, and invalidation. If position/loss gates block entries the console reports WAIT. Duplicate alerts are suppressed in SQLite.
 

@@ -12,12 +12,14 @@ from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
+from zoneinfo import ZoneInfo
 
 from config import BASE_DIR, settings
 from journal import Journal
 
 HOST, PORT = "127.0.0.1", 8000
 ENV_PATH = BASE_DIR / ".env"
+LATEST_SCAN_PATH = BASE_DIR / "data" / "latest_scan.json"
 SECRET_KEYS = {"TWELVE_DATA_API_KEY", "TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID"}
 CONFIG_KEYS = {
     "provider": "MARKET_DATA_PROVIDER", "moomooHost": "MOOMOO_OPEND_HOST",
@@ -27,14 +29,32 @@ CONFIG_KEYS = {
     "weeklyLoss": "MAX_WEEKLY_LOSS_R", "cadence": "CADENCE_MINUTES",
     "apiKey": "TWELVE_DATA_API_KEY", "botToken": "TELEGRAM_BOT_TOKEN", "chatId": "TELEGRAM_CHAT_ID",
 }
-SCAN_STATE = {"status": "idle", "processed": 0, "total": 0, "symbol": None,
-              "qualified": 0, "results": [], "startedAt": None, "finishedAt": None, "error": None}
+EMPTY_SCAN = {"status": "idle", "processed": 0, "total": 0, "symbol": None,
+              "qualified": 0, "results": [], "trigger": None, "startedAt": None, "finishedAt": None, "error": None}
+try:
+    LAST_COMPLETED_SCAN = json.loads(LATEST_SCAN_PATH.read_text()) if LATEST_SCAN_PATH.exists() else None
+except (json.JSONDecodeError, OSError):
+    LAST_COMPLETED_SCAN = None
+SCAN_STATE = dict(LAST_COMPLETED_SCAN or EMPTY_SCAN)
 
 
-def run_scan_job():
+def scan_payload():
+    return {**SCAN_STATE, "lastCompleted": LAST_COMPLETED_SCAN}
+
+
+def persist_completed_scan():
+    global LAST_COMPLETED_SCAN
+    LAST_COMPLETED_SCAN = dict(SCAN_STATE)
+    LATEST_SCAN_PATH.parent.mkdir(parents=True, exist_ok=True)
+    temporary = LATEST_SCAN_PATH.with_suffix(".tmp")
+    temporary.write_text(json.dumps(LAST_COMPLETED_SCAN, default=str))
+    temporary.replace(LATEST_SCAN_PATH)
+
+
+def run_scan_job(trigger="manual"):
     from scanner import load_watchlist, scan
     SCAN_STATE.update(status="running", processed=0, total=len(load_watchlist()), symbol=None,
-                      qualified=0, results=[], startedAt=datetime.now(timezone.utc).isoformat(), finishedAt=None, error=None)
+                      qualified=0, results=[], trigger=trigger, startedAt=datetime.now(timezone.utc).isoformat(), finishedAt=None, error=None)
     try:
         def progress(processed, total, symbol):
             SCAN_STATE.update(processed=processed, total=total, symbol=symbol)
@@ -43,6 +63,7 @@ def run_scan_job():
         qualified = scan(dry_run=True, progress_callback=progress, result_callback=result)
         SCAN_STATE.update(status="complete", qualified=qualified,
                           finishedAt=datetime.now(timezone.utc).isoformat())
+        persist_completed_scan()
     except Exception as error:
         SCAN_STATE.update(status="error", error=str(error), finishedAt=datetime.now(timezone.utc).isoformat())
 
@@ -65,7 +86,7 @@ def public_config():
     env = read_env()
     defaults = {
         "provider": "moomoo", "moomooHost": "127.0.0.1", "moomooPort": "11111", "extendedHours": "false",
-        "account": "2779.14", "risk": "0.005", "minScore": "4", "maxPositions": "3",
+        "account": "2856.74", "risk": "0.005", "minScore": "4", "maxPositions": "3",
         "dailyLoss": "2", "weeklyLoss": "5", "cadence": "60", "apiKey": "",
         "botToken": "", "chatId": "",
     }
@@ -132,6 +153,28 @@ def warm_market_cache(symbols=None):
         print(f"[market cache] {error}")
 
 
+def hourly_market_slot(now=None):
+    """Return a unique slot shortly after a completed regular-session 1H bar."""
+    local = (now or datetime.now(timezone.utc)).astimezone(ZoneInfo("America/New_York"))
+    if local.weekday() >= 5:
+        return None
+    if 10 <= local.hour <= 15 and local.minute >= 35:
+        return f"{local.date()}-{local.hour:02d}"
+    if local.hour == 16 and local.minute >= 5:
+        return f"{local.date()}-close"
+    return None
+
+
+def scan_scheduler():
+    last_slot = None
+    while True:
+        slot = hourly_market_slot()
+        if settings.auto_scan_enabled and slot and slot != last_slot and SCAN_STATE["status"] not in {"starting", "running"}:
+            last_slot = slot
+            run_scan_job(trigger="scheduled")
+        threading.Event().wait(30)
+
+
 def stats(journal):
     rows = list(journal.connection.execute("SELECT realized_r FROM trades WHERE status='CLOSED' AND realized_r IS NOT NULL"))
     values = [float(row[0]) for row in rows]
@@ -193,7 +236,8 @@ class Handler(BaseHTTPRequestHandler):
             cfg = public_config(); open_count = len(journal.open_trades())
             return self._send(200, {"mode": "MANUAL", "equity": float(cfg["account"]),
                 "riskPerTrade": float(cfg["risk"]), "openPositions": open_count,
-                "maxPositions": int(float(cfg["maxPositions"])), "watchlistCount": len(cfg["watchlist"].splitlines())})
+                "maxPositions": int(float(cfg["maxPositions"])), "watchlistCount": len(cfg["watchlist"].splitlines()),
+                "autoScanEnabled": settings.auto_scan_enabled})
         if path == "/api/config": return self._send(200, public_config())
         if path == "/api/positions": return self._send(200, [dict(row) for row in journal.open_trades()])
         if path == "/api/journal":
@@ -207,7 +251,7 @@ class Handler(BaseHTTPRequestHandler):
                 rows.append(item)
             return self._send(200, rows)
         if path == "/api/statistics": return self._send(200, stats(journal))
-        if path == "/api/scans/latest": return self._send(200, SCAN_STATE)
+        if path == "/api/scans/latest": return self._send(200, scan_payload())
         if path == "/api/market-data":
             try:
                 query = parse_qs(parsed.query)
@@ -225,26 +269,46 @@ class Handler(BaseHTTPRequestHandler):
         journal = Journal(settings.database_path); path = urlparse(self.path).path; payload = self._body()
         if path == "/api/scans":
             if SCAN_STATE["status"] in {"starting", "running"}:
-                return self._send(409, {"error": "A scan is already running", "scan": SCAN_STATE})
+                return self._send(409, {"error": "A scan is already running", "scan": scan_payload()})
             SCAN_STATE.update(status="starting", processed=0, total=0, symbol=None,
-                              qualified=0, results=[], startedAt=datetime.now(timezone.utc).isoformat(),
+                              qualified=0, results=[], trigger="manual", startedAt=datetime.now(timezone.utc).isoformat(),
                               finishedAt=None, error=None)
-            threading.Thread(target=run_scan_job, daemon=True).start()
-            return self._send(202, {"ok": True, "scan": SCAN_STATE})
+            threading.Thread(target=run_scan_job, args=("manual",), daemon=True).start()
+            return self._send(202, {"ok": True, "scan": scan_payload()})
         if path == "/api/positions":
             try:
                 entry, stop, t1, t2, shares = (float(payload[k]) for k in ("entry_price", "stop_loss", "target1", "target2", "shares"))
                 if not stop < entry < t1 <= t2 or shares < 1: raise ValueError("Require stop < entry < TP1 <= TP2 and shares >= 1")
+                symbol = str(payload["symbol"]).strip().upper()
+                if not re.fullmatch(r"[A-Z][A-Z0-9.-]{0,9}", symbol): raise ValueError("Invalid ticker")
+                raw_time = str(payload.get("entry_time", "")).strip()
+                if raw_time:
+                    parsed_time = datetime.fromisoformat(raw_time.replace("Z", "+00:00"))
+                    if parsed_time.tzinfo is None: parsed_time = parsed_time.replace(tzinfo=ZoneInfo("Asia/Kuala_Lumpur"))
+                    entry_time = parsed_time.astimezone(timezone.utc).isoformat()
+                else:
+                    entry_time = datetime.now(timezone.utc).isoformat()
                 allowed, reason = journal.can_open(settings.max_positions, settings.max_daily_loss_r, settings.max_weekly_loss_r)
                 if not allowed: raise ValueError(reason)
-                journal.connection.execute("INSERT INTO trades(symbol,entry_time,entry_price,stop_loss,target1,target2,shares,status) VALUES(?,?,?,?,?,?,?,'OPEN')",
-                    (str(payload["symbol"]).upper(), datetime.now(timezone.utc).isoformat(), entry, stop, t1, t2, int(shares)))
+                journal.connection.execute("INSERT INTO trades(symbol,entry_time,entry_price,stop_loss,target1,target2,shares,status,notes) VALUES(?,?,?,?,?,?,?,'OPEN',?)",
+                    (symbol, entry_time, entry, stop, t1, t2, int(shares), str(payload.get("notes", "")).strip()))
                 journal.connection.commit(); return self._send(201, {"ok": True})
-            except (ValueError, KeyError) as error: return self._send(400, {"error": str(error)})
+            except (ValueError, KeyError, OverflowError) as error: return self._send(400, {"error": str(error)})
         match = re.fullmatch(r"/api/positions/(\d+)/close", path)
         if match:
-            try: return self._send(200, {"realized_r": journal.close_trade(int(match.group(1)), float(payload["price"]), str(payload.get("reason", "manual")))})
-            except (ValueError, KeyError) as error: return self._send(400, {"error": str(error)})
+            try:
+                price = float(payload["price"])
+                if price <= 0: raise ValueError("Exit price must be positive")
+                reason = str(payload.get("reason", "MANUAL")).strip().upper()
+                if reason not in {"TP1", "TP2", "STOP", "MANUAL", "INVALIDATED"}: raise ValueError("Invalid exit reason")
+                raw_time = str(payload.get("exit_time", "")).strip()
+                exit_time = None
+                if raw_time:
+                    parsed_time = datetime.fromisoformat(raw_time.replace("Z", "+00:00"))
+                    if parsed_time.tzinfo is None: parsed_time = parsed_time.replace(tzinfo=ZoneInfo("Asia/Kuala_Lumpur"))
+                    exit_time = parsed_time.astimezone(timezone.utc).isoformat()
+                return self._send(200, {"realized_r": journal.close_trade(int(match.group(1)), price, reason, exit_time)})
+            except (ValueError, KeyError, OverflowError) as error: return self._send(400, {"error": str(error)})
         return self._send(404, {"error": "Not found"})
 
     def log_message(self, format, *args):
@@ -254,4 +318,5 @@ class Handler(BaseHTTPRequestHandler):
 if __name__ == "__main__":
     print(f"Northstar local API: http://{HOST}:{PORT}")
     threading.Thread(target=warm_market_cache, daemon=True).start()
+    threading.Thread(target=scan_scheduler, daemon=True).start()
     ThreadingHTTPServer((HOST, PORT), Handler).serve_forever()

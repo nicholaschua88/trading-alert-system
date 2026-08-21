@@ -1,0 +1,23 @@
+.position-entry .panel-head p:not(.eyebrow) { color: var(--muted); font-size: 10px; margin: 5px 0 0; }
+.position-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 13px; margin-top: 18px; }
+.position-grid label { display: grid; gap: 6px; color: #45534a; font-size: 9px; font-weight: 700; }
+.position-grid input { width: 100%; min-width: 0; border: 1px solid #d8dfd8; background: #fafbf8; border-radius: 7px; padding: 9px 10px; color: var(--ink); font-size: 10px; outline: none; }
+.position-grid input:focus { border-color: #5d9870; box-shadow: 0 0 0 3px #e7f2e5; }
+.position-actions { display: flex; align-items: center; justify-content: flex-end; gap: 15px; margin-top: 15px; }
+.position-actions span { margin-right: auto; color: var(--muted); font-size: 9px; }
+.position-actions button { padding: 9px 14px; border-radius: 7px; cursor: pointer; }
+.trade-projection { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-top: 15px; }
+.trade-projection span { border: 1px solid var(--line); border-radius: 7px; background: #fafbf8; padding: 10px 12px; }
+.trade-projection small { display: block; color: var(--muted); font-size: 8px; text-transform: uppercase; letter-spacing: .5px; }
+.trade-projection strong { display: block; margin-top: 6px; font: 500 17px Georgia, serif; }
+.positions-head.with-action { grid-template-columns: 1.15fr repeat(4, 1fr) 0.65fr; }
+.positions-head small,.journal-head small { display: block; margin-top: 4px; font-size: 8px; font-weight: 500; }
+.close-position { justify-self: start; border: 1px solid #bdc9be; background: #fff; color: #365e44; border-radius: 6px; padding: 6px 9px; font-size: 9px; cursor: pointer; }
+.close-form { display: grid; grid-template-columns: 1fr 1fr 1fr auto; align-items: end; gap: 12px; padding: 13px; background: #f4f7f2; border-top: 1px solid var(--line); }
+.close-form label { display: grid; gap: 5px; color: #45534a; font-size: 9px; font-weight: 700; }
+.close-form input,.close-form select { border: 1px solid #d8dfd8; background: #fff; border-radius: 6px; padding: 8px; color: var(--ink); font-size: 10px; }
+.close-form button { height: 34px; border-radius: 6px; cursor: pointer; }
+.position-feedback { padding: 12px 0; color: #39704c; font-size: 10px; }
+@media(max-width:900px){.position-grid{grid-template-columns:repeat(2,1fr)}}
+@media(max-width:700px){.close-form{grid-template-columns:1fr 1fr}.positions-head.with-action{grid-template-columns:1fr 1fr 1fr}.positions-head.with-action>:nth-child(n+4):not(:last-child){display:none}}
+@media(max-width:560px){.position-grid,.trade-projection{grid-template-columns:1fr}.close-form{grid-template-columns:1fr}}

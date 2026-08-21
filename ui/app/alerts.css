@@ -16,6 +16,27 @@
   font-weight: 700;
 }
 
+.alert-date-filter {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+
+.alert-date-filter label {
+  color: var(--muted);
+  font-size: 9px;
+  font-weight: 700;
+}
+
+.alert-date-filter input {
+  border: 1px solid #d8dfd8;
+  background: #fafbf8;
+  border-radius: 6px;
+  padding: 7px 9px;
+  color: var(--ink);
+  font-size: 10px;
+}
+
 @media (max-width: 900px) {
   .alert-head {
     grid-template-columns: 1fr 0.6fr 1.4fr;
