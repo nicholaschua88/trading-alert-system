@@ -188,7 +188,7 @@ def stats(journal):
             "maxDrawdown": drawdown}
 
 
-def market_bars(symbol, interval):
+def market_data(symbol, interval):
     import pandas as pd
     from market_data import create_market_data_client
     symbol = symbol.strip().upper()
@@ -199,7 +199,8 @@ def market_bars(symbol, interval):
     if interval not in {"1h", "4h", "1day"}:
         raise ValueError("Interval must be 1h, 4h, or 1day")
     source_interval = "1h" if interval == "4h" else interval
-    frame = create_market_data_client(settings).fetch_bars(symbol, source_interval, 300)
+    client = create_market_data_client(settings)
+    frame = client.fetch_bars(symbol, source_interval, 300)
     if interval == "4h":
         frame = frame.copy()
         frame["session"] = pd.to_datetime(frame["datetime"]).dt.date
@@ -210,8 +211,17 @@ def market_bars(symbol, interval):
     frame["ema20"] = frame["close"].ewm(span=20, adjust=False).mean()
     frame["ema50"] = frame["close"].ewm(span=50, adjust=False).mean()
     columns = ["datetime", "open", "high", "low", "close", "volume", "ema20", "ema50"]
-    return [{key: (str(row[key]) if key == "datetime" else float(row[key])) for key in columns}
+    bars = [{key: (str(row[key]) if key == "datetime" else float(row[key])) for key in columns}
             for _, row in frame.tail(80).iterrows()]
+    try:
+        quote = client.fetch_quotes([symbol]).get(symbol)
+    except Exception as error:
+        print(f"[live quote] {symbol}: {error}; using latest candle close.")
+        quote = None
+    if quote is None and bars:
+        quote = {"price": bars[-1]["close"], "session": "CANDLE",
+                 "updated_at": bars[-1]["datetime"]}
+    return {"bars": bars, "quote": quote}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -251,11 +261,12 @@ class Handler(BaseHTTPRequestHandler):
                 rows.append(item)
             return self._send(200, rows)
         if path == "/api/statistics": return self._send(200, stats(journal))
+        if path == "/api/risk-guardrails": return self._send(200, journal.risk_guardrail_usage())
         if path == "/api/scans/latest": return self._send(200, scan_payload())
         if path == "/api/market-data":
             try:
                 query = parse_qs(parsed.query)
-                return self._send(200, {"bars": market_bars(query.get("symbol", [""])[0], query.get("interval", ["1h"])[0])})
+                return self._send(200, market_data(query.get("symbol", [""])[0], query.get("interval", ["1h"])[0]))
             except (ValueError, RuntimeError) as error:
                 return self._send(400, {"error": str(error)})
         return self._send(404, {"error": "Not found"})

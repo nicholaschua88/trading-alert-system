@@ -8,6 +8,38 @@ import pandas as pd
 import requests
 
 
+def _positive_number(value) -> Optional[float]:
+    """Return a usable quote value; Moomoo uses zero/NaN for unavailable sessions."""
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    return number if math.isfinite(number) and number > 0 else None
+
+
+def snapshot_price(row, now=None):
+    """Choose the live Moomoo field for the active US trading session."""
+    from datetime import datetime, timezone
+    from zoneinfo import ZoneInfo
+
+    local = (now or datetime.now(timezone.utc)).astimezone(ZoneInfo("America/New_York"))
+    minutes = local.hour * 60 + local.minute
+    if 4 * 60 <= minutes < 9 * 60 + 30:
+        candidates = (("pre_price", "PRE"), ("last_price", "REGULAR"))
+    elif 9 * 60 + 30 <= minutes < 16 * 60:
+        candidates = (("last_price", "REGULAR"),)
+    elif 16 * 60 <= minutes < 20 * 60:
+        candidates = (("after_price", "AFTER"), ("last_price", "REGULAR"))
+    else:
+        candidates = (("overnight_price", "OVERNIGHT"), ("after_price", "AFTER"),
+                      ("last_price", "REGULAR"))
+    for field, session in candidates:
+        price = _positive_number(row.get(field))
+        if price is not None:
+            return price, session
+    return None, "UNAVAILABLE"
+
+
 class CachedMarketDataClient:
     """Persist bars locally and refresh only when a timeframe is stale."""
     def __init__(self, client, cache_dir: Path):
@@ -41,6 +73,11 @@ class CachedMarketDataClient:
         if self._downloaded_since_pause:
             self.client.rate_limit_pause(index, total)
             self._downloaded_since_pause = False
+
+    def fetch_quotes(self, symbols):
+        """Live quotes deliberately bypass the historical-candle cache."""
+        method = getattr(self.client, "fetch_quotes", None)
+        return method(symbols) if method else {}
 
     def warm(self, symbols, intervals=("1h", "1day"), outputsize: int = 300):
         jobs = [(symbol, interval) for symbol in symbols for interval in intervals]
@@ -132,6 +169,31 @@ class MoomooDataClient:
         frame["datetime"] = pd.to_datetime(frame["datetime"])
         return (frame.sort_values("datetime").drop_duplicates("datetime")
                 .dropna(subset=["open", "high", "low", "close"]).tail(outputsize).reset_index(drop=True))
+
+    def fetch_quotes(self, symbols):
+        """Return uncached session-aware snapshots keyed by the app's ticker symbol."""
+        from moomoo import OpenQuoteContext, RET_OK
+        symbols = list(symbols)
+        if not symbols:
+            return {}
+        context = OpenQuoteContext(host=self.host, port=self.port)
+        try:
+            ret, data = context.get_market_snapshot([moomoo_symbol(symbol) for symbol in symbols])
+            if ret != RET_OK:
+                raise RuntimeError(f"Moomoo snapshots: {data}")
+        finally:
+            context.close()
+        by_code = {str(row["code"]): row for _, row in data.iterrows()}
+        quotes = {}
+        for symbol in symbols:
+            row = by_code.get(moomoo_symbol(symbol))
+            if row is None:
+                continue
+            price, session = snapshot_price(row)
+            if price is not None:
+                quotes[symbol] = {"price": price, "session": session,
+                                  "updated_at": str(row.get("update_time", ""))}
+        return quotes
 
     @staticmethod
     def rate_limit_pause(index: int, total: int) -> None:

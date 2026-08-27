@@ -4,6 +4,7 @@ import sqlite3
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Dict, Iterable, List, Optional
+from zoneinfo import ZoneInfo
 
 
 class Journal:
@@ -36,6 +37,9 @@ class Journal:
         CREATE INDEX IF NOT EXISTS idx_alerts_symbol_kind_sent ON alerts(symbol, kind, sent_at);
         CREATE INDEX IF NOT EXISTS idx_signal_history_triggered ON signal_history(triggered_at DESC);
         """)
+        signal_columns = {row[1] for row in self.connection.execute("PRAGMA table_info(signal_history)")}
+        if "status" not in signal_columns:
+            self.connection.execute("ALTER TABLE signal_history ADD COLUMN status TEXT NOT NULL DEFAULT 'ACTIVE'")
         self.connection.execute("PRAGMA optimize")
         self.connection.commit()
 
@@ -43,20 +47,31 @@ class Journal:
         return list(self.connection.execute("SELECT * FROM trades WHERE status='OPEN' ORDER BY entry_time"))
 
     def can_open(self, max_positions: int, daily_limit: float, weekly_limit: float):
-        now = datetime.now(timezone.utc)
-        day = now.replace(hour=0, minute=0, second=0, microsecond=0).isoformat()
-        week = (now - timedelta(days=now.weekday())).replace(hour=0, minute=0, second=0, microsecond=0).isoformat()
-        daily = self.connection.execute(
-            "SELECT COALESCE(SUM(realized_r),0) FROM trades WHERE status='CLOSED' AND exit_time>=?", (day,)).fetchone()[0]
-        weekly = self.connection.execute(
-            "SELECT COALESCE(SUM(realized_r),0) FROM trades WHERE status='CLOSED' AND exit_time>=?", (week,)).fetchone()[0]
+        usage = self.risk_guardrail_usage()
         if len(self.open_trades()) >= max_positions:
             return False, "maximum open positions reached"
-        if daily <= -daily_limit:
+        if usage["daily_r"] <= -daily_limit:
             return False, "daily loss limit reached"
-        if weekly <= -weekly_limit:
+        if usage["weekly_r"] <= -weekly_limit:
             return False, "weekly loss limit reached"
         return True, "risk gates passed"
+
+    def risk_guardrail_usage(self, now: Optional[datetime] = None) -> Dict[str, float]:
+        """Return realized R and dollars for the current Malaysia day and ISO week."""
+        current = now or datetime.now(timezone.utc)
+        if current.tzinfo is None:
+            current = current.replace(tzinfo=timezone.utc)
+        local = current.astimezone(ZoneInfo("Asia/Kuala_Lumpur"))
+        day = local.replace(hour=0, minute=0, second=0, microsecond=0).astimezone(timezone.utc).isoformat()
+        week = (local - timedelta(days=local.weekday())).replace(
+            hour=0, minute=0, second=0, microsecond=0).astimezone(timezone.utc).isoformat()
+        query = """SELECT COALESCE(SUM(realized_r),0),
+            COALESCE(SUM((exit_price-entry_price)*shares),0)
+            FROM trades WHERE status='CLOSED' AND exit_time>=?"""
+        daily_r, daily_usd = self.connection.execute(query, (day,)).fetchone()
+        weekly_r, weekly_usd = self.connection.execute(query, (week,)).fetchone()
+        return {"daily_r": float(daily_r), "weekly_r": float(weekly_r),
+                "daily_usd": float(daily_usd), "weekly_usd": float(weekly_usd)}
 
     def recently_alerted(self, symbol: str, kind: str, reference: str, hours: int) -> bool:
         cutoff = (datetime.now(timezone.utc) - timedelta(hours=hours)).isoformat()
@@ -82,6 +97,18 @@ class Journal:
              setup.shares, setup.max_risk, setup.rr1, setup.explanation,
              f"1H close below ${setup.stop:.2f}, or daily trend fails."))
         self.connection.commit()
+
+    def invalidate_failed_signals(self, evaluated_symbols: Iterable[str], qualified_symbols: Iterable[str]) -> int:
+        """Invalidate active alerts whose latest successful evaluation no longer qualifies."""
+        failed = sorted(set(evaluated_symbols) - set(qualified_symbols))
+        if not failed:
+            return 0
+        placeholders = ",".join("?" for _ in failed)
+        cursor = self.connection.execute(
+            f"UPDATE signal_history SET status='INVALIDATED' WHERE status='ACTIVE' AND symbol IN ({placeholders})",
+            failed)
+        self.connection.commit()
+        return cursor.rowcount
 
     def signal_history(self) -> List[sqlite3.Row]:
         return list(self.connection.execute("SELECT * FROM signal_history ORDER BY triggered_at DESC, id DESC"))

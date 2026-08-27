@@ -53,23 +53,36 @@ def scan(dry_run: bool = False, progress_callback=None, result_callback=None) ->
     journal = Journal(settings.database_path); journal.import_positions_csv(BASE_DIR / "positions.csv")
     notifier = TelegramNotifier("" if dry_run else settings.telegram_bot_token,
                                 "" if dry_run else settings.telegram_chat_id)
-    symbols, setups, prices = load_watchlist(), [], {}
+    symbols, setups, prices, evaluated = load_watchlist(), [], {}, set()
+    try:
+        quotes = client.fetch_quotes(symbols)
+    except Exception as error:
+        print(f"[live quotes] {error}; using latest completed candle closes.")
+        quotes = {}
     for index, symbol in enumerate(symbols, 1):
         try:
             hourly = client.fetch_bars(symbol, settings.scan_interval)
             daily = client.fetch_bars(symbol, settings.confirmation_interval)
-            prices[symbol] = float(hourly.iloc[-1].close)
+            quote = quotes.get(symbol)
+            prices[symbol] = float(quote["price"] if quote else hourly.iloc[-1].close)
             hourly_indicators = indicators(hourly, settings.swing_lookback)
             current, previous = hourly_indicators.iloc[-1], hourly_indicators.iloc[-2]
             signals = signal_values(current, previous)
             daily_ok = daily_trend_confirmed(daily)
             setup = evaluate(symbol, hourly, daily, settings)
+            # A completed candle can qualify while the live market has already left its entry zone.
+            # Keep the technical evaluation, but do not publish a stale actionable entry.
+            if setup and quote and not setup.entry_low <= prices[symbol] <= setup.entry_high:
+                setup = None
+            evaluated.add(symbol)
             if setup: setups.append(setup)
             if result_callback:
                 result_callback({"ticker": symbol, "score": sum(signals.values()),
                     "dailyConfirmed": daily_ok, "decision": "LONG" if setup else "WAIT",
                     "price": prices[symbol], "signals": [name for name, passed in signals.items() if passed],
-                    "timestamp": str(current.datetime), "error": None})
+                    "timestamp": str(current.datetime), "error": None,
+                    "quoteSession": quote["session"] if quote else "CANDLE",
+                    "quoteUpdatedAt": quote.get("updated_at") if quote else str(current.datetime)})
         except Exception as error:
             print(f"[{symbol}] {error}")
             if result_callback:
@@ -79,6 +92,7 @@ def scan(dry_run: bool = False, progress_callback=None, result_callback=None) ->
         if progress_callback:
             progress_callback(index, len(symbols), symbol)
         client.rate_limit_pause(index * 2, len(symbols) * 2)
+    journal.invalidate_failed_signals(evaluated, (setup.symbol for setup in setups))
     can_open, reason = journal.can_open(settings.max_positions, settings.max_daily_loss_r, settings.max_weekly_loss_r)
     for setup in setups:
         journal.record_signal(setup)
@@ -95,7 +109,7 @@ def scan(dry_run: bool = False, progress_callback=None, result_callback=None) ->
     else: print(f"WAIT — no new entry alerts: {reason}.")
     check_positions(journal, prices, notifier)
     print(f"Scan complete: {len(symbols)} symbols, {len(setups)} qualified, {sent} LONG alerts.")
-    return sent
+    return len(setups)
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="1H US stock scanner with daily confirmation")

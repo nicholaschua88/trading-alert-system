@@ -29,6 +29,8 @@ Install and sign in to Moomoo OpenD, leaving its quote service on `127.0.0.1:111
 
 Historical 1H and daily bars are cached as CSV files under `data/market/`. The local API warms this cache at startup and downloads newly added watchlist symbols after configuration is saved. Hourly files refresh after 30 minutes and daily files after 6 hours; cached history remains usable if the provider is temporarily unavailable.
 
+Moomoo market snapshots are requested separately and never use the candle cache. The dashboard and position checks use `pre_price` before the US open, `last_price` during the regular session, and `after_price` after the close (with safe fallbacks when a session field is unavailable). Indicators continue to use completed candles. A new LONG alert is suppressed if the live quote has already moved outside its calculated entry zone.
+
 With `AUTO_SCAN_ENABLED=true`, the local API runs the complete read-only scan shortly after each completed hourly candle during the US regular session (America/New_York time). The dashboard button remains available for an immediate on-demand scan. The scheduler only runs while `start-local.sh` is running and never places broker orders.
 
 ## Scan and schedule
