@@ -8,5 +8,6 @@ __pycache__/
 backtest_trades.csv
 trade_journal.csv
 data/latest_scan.json
+data/market/
 .northstar-local.pid
 northstar-local.log
