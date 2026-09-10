@@ -20,8 +20,9 @@ def entry_message(s: Setup) -> str:
     return (f"LONG — {s.symbol}\nScore: {s.score}/5 + Daily confirmation: PASS\n{passed}\n"
         f"Entry zone: ${s.entry_low:.2f}–${s.entry_high:.2f}\nStop loss: ${s.stop:.2f}\n"
         f"Take-profit 1: ${s.target1:.2f} ({s.rr1:.1f}R)\nTake-profit 2: ${s.target2:.2f}\n"
-        f"Risk/reward to TP1: 1:{s.rr1:.1f}\nRecommended quantity: {s.shares} shares (no leverage)\n"
-        f"Maximum dollar risk: ${s.max_risk:.2f}\nSetup: {s.explanation}\n"
+        f"Risk/reward to TP1: 1:{s.rr1:.1f}\nRecommended quantity: {s.shares} shares (up to {s.leverage:g}x)\n"
+        f"Position notional: ${s.notional:.2f}\nMaximum planned stop-loss risk: ${s.max_risk:.2f}\n"
+        f"Leverage warning: gaps and slippage can exceed planned risk; financing fees are excluded.\nSetup: {s.explanation}\n"
         f"Timestamp: {s.timestamp} America/New_York\nInvalidation: 1H close below ${s.stop:.2f}, or daily trend fails.\n"
         "Manual review/execution only. Check earnings, news, liquidity, and spread.")
 

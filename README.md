@@ -14,7 +14,7 @@ Each candidate must pass the configured threshold (default 4/5) on the 1-hour ch
 
 The Daily chart must independently confirm `close > EMA20 > EMA50` and MACD at/above its signal. Candidates are ranked by transparent technical quality, not parameters optimized for maximum historical profit.
 
-Risk defaults: 0.5% equity per trade, no leverage, at most three positions, 2R daily and 5R weekly realized-loss gates, ATR/recent-swing stops, TP1 at 2R, and TP2 at 3R. Never average down, use martingale sizing, or widen a stop.
+Risk defaults: 0.5% equity per trade, 1x leverage, at most three positions, 2R daily and 5R weekly realized-loss gates, ATR/recent-swing stops, TP1 at 2R, and TP2 at 3R. `LEVERAGE` may be configured from 1x to 10x; it expands the notional buying-power ceiling but never the per-trade stop-loss budget. Gaps, slippage, margin liquidation, and financing costs can still make realized losses larger. Never average down, use martingale sizing, or widen a stop.
 
 ## Setup
 

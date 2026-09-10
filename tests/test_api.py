@@ -7,7 +7,7 @@ from journal import Journal
 
 
 def valid_config():
-    return {"account":"2779.14","risk":"0.005","minScore":"4","maxPositions":"3",
+    return {"account":"2779.14","risk":"0.005","leverage":"1","minScore":"4","maxPositions":"3",
             "dailyLoss":"2","weeklyLoss":"5","cadence":"60","watchlist":"AAPL\nMSFT"}
 
 
@@ -17,6 +17,10 @@ def test_config_validation_normalizes_symbols():
 
 def test_config_validation_rejects_risk_above_two_percent():
     payload = valid_config(); payload["risk"] = "0.03"
+    with pytest.raises(ValueError): api_server.validate_config(payload)
+
+def test_config_validation_rejects_leverage_above_ten():
+    payload = valid_config(); payload["leverage"] = "11"
     with pytest.raises(ValueError): api_server.validate_config(payload)
 
 

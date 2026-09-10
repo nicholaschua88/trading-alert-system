@@ -8,7 +8,7 @@ eToro is the active-trading account. Tiger is the separate long-term/protective 
 - Initial risk: **0.5% of account equity per trade**.
 - Maximum initial risk: ~**US$13.90** per trade.
 - Do not increase to 1% until the journal shows a positive expectancy over at least 100 completed trades and acceptable drawdown.
-- No leverage in v1.
+- Leverage may be configured from 1x to 10x, but position sizing must remain capped by the fixed equity-based stop-loss budget. Treat 5x–10x as extreme risk; gaps, slippage, liquidation, and financing costs can exceed planned loss.
 - The system sends alerts only and never places broker orders.
 - Never transfer money from the protective investment account to replace trading losses.
 

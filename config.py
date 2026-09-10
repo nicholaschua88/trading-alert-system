@@ -27,6 +27,7 @@ class Settings:
     telegram_chat_id: str = os.getenv("TELEGRAM_CHAT_ID", "")
     account_size: float = _float("ACCOUNT_SIZE_USD", 2856.74)
     risk_per_trade: float = _float("RISK_PER_TRADE", 0.005)
+    leverage: float = _float("LEVERAGE", 1.0)
     min_score: int = _int("MIN_SCORE", 4)
     max_alerts: int = _int("MAX_ALERTS_PER_SCAN", 5)
     max_positions: int = _int("MAX_OPEN_POSITIONS", 3)
@@ -47,6 +48,8 @@ class Settings:
     def validate(self) -> None:
         if self.account_size <= 0 or not 0 < self.risk_per_trade <= 0.02:
             raise ValueError("ACCOUNT_SIZE_USD must be positive and RISK_PER_TRADE must be in (0, 0.02]")
+        if not 1 <= self.leverage <= 10:
+            raise ValueError("LEVERAGE must be in [1, 10]")
         if not 1 <= self.min_score <= 5 or self.max_positions < 1:
             raise ValueError("MIN_SCORE must be 1..5 and MAX_OPEN_POSITIONS must be positive")
         if self.market_data_provider not in {"moomoo", "twelve_data"}:

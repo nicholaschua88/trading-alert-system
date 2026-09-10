@@ -27,6 +27,14 @@ def test_position_size_respects_risk_budget():
     assert setup.max_risk <= cfg.account_size*cfg.risk_per_trade+1e-9
     assert setup.shares*setup.entry_low <= cfg.account_size
 
+def test_leverage_expands_buying_power_but_not_stop_risk():
+    cfg=replace(settings,min_score=3,account_size=1000,risk_per_trade=.01,leverage=2)
+    setup=evaluate("TEST",bars(),bars(frequency="D"),cfg)
+    assert setup is not None
+    assert setup.max_risk <= 10+1e-9
+    assert setup.notional <= 2000+1e-9
+    assert setup.leverage == 2
+
 def test_statistics():
     result=statistics([{"r":2.0},{"r":-1.0},{"r":2.0},{"r":-1.0}])
     assert result["trades"]==4 and result["win_rate"]==.5

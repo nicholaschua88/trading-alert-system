@@ -23,6 +23,8 @@ class Setup:
     rr1: float
     timestamp: pd.Timestamp
     explanation: str
+    leverage: float = 1.0
+    notional: float = 0.0
 
 
 def indicators(df: pd.DataFrame, swing_lookback: int = 10) -> pd.DataFrame:
@@ -91,7 +93,8 @@ def evaluate(symbol: str, hourly: pd.DataFrame, daily: pd.DataFrame, cfg: Settin
         stop = entry - minimum_distance
     risk_per_share = entry - stop
     risk_budget = cfg.account_size * cfg.risk_per_trade
-    shares = min(int(risk_budget // risk_per_share), int(cfg.account_size // entry))
+    buying_power = cfg.account_size * cfg.leverage
+    shares = min(int(risk_budget // risk_per_share), int(buying_power // entry))
     if shares < 1:
         return None
     entry_half_width = min(0.25 * float(x.atr14), risk_per_share * 0.2)
@@ -99,7 +102,8 @@ def evaluate(symbol: str, hourly: pd.DataFrame, daily: pd.DataFrame, cfg: Settin
     passed = ", ".join(k for k, value in signals.items() if value)
     return Setup(symbol, score, signals, confirmed, entry - entry_half_width, entry + entry_half_width,
                  stop, target1, target2, shares, shares * risk_per_share, cfg.target1_r,
-                 pd.Timestamp(x.datetime), f"Daily uptrend confirmed; 1H confluence: {passed}.")
+                 pd.Timestamp(x.datetime), f"Daily uptrend confirmed; 1H confluence: {passed}.",
+                 cfg.leverage, shares * entry)
 
 
 def rank_key(setup: Setup):

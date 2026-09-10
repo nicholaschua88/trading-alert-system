@@ -24,7 +24,7 @@ SECRET_KEYS = {"TWELVE_DATA_API_KEY", "TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID"}
 CONFIG_KEYS = {
     "provider": "MARKET_DATA_PROVIDER", "moomooHost": "MOOMOO_OPEND_HOST",
     "moomooPort": "MOOMOO_OPEND_PORT", "extendedHours": "MOOMOO_EXTENDED_HOURS",
-    "account": "ACCOUNT_SIZE_USD", "risk": "RISK_PER_TRADE", "minScore": "MIN_SCORE",
+    "account": "ACCOUNT_SIZE_USD", "risk": "RISK_PER_TRADE", "leverage": "LEVERAGE", "minScore": "MIN_SCORE",
     "maxPositions": "MAX_OPEN_POSITIONS", "dailyLoss": "MAX_DAILY_LOSS_R",
     "weeklyLoss": "MAX_WEEKLY_LOSS_R", "cadence": "CADENCE_MINUTES",
     "apiKey": "TWELVE_DATA_API_KEY", "botToken": "TELEGRAM_BOT_TOKEN", "chatId": "TELEGRAM_CHAT_ID",
@@ -86,7 +86,7 @@ def public_config():
     env = read_env()
     defaults = {
         "provider": "moomoo", "moomooHost": "127.0.0.1", "moomooPort": "11111", "extendedHours": "false",
-        "account": "2856.74", "risk": "0.005", "minScore": "4", "maxPositions": "3",
+        "account": "2856.74", "risk": "0.005", "leverage": "1", "minScore": "4", "maxPositions": "3",
         "dailyLoss": "2", "weeklyLoss": "5", "cadence": "60", "apiKey": "",
         "botToken": "", "chatId": "",
     }
@@ -98,7 +98,7 @@ def public_config():
 
 
 def validate_config(payload):
-    numeric = {"account": (1, None), "risk": (0.0001, 0.02), "minScore": (1, 5),
+    numeric = {"account": (1, None), "risk": (0.0001, 0.02), "leverage": (1, 10), "minScore": (1, 5),
                "maxPositions": (1, 3), "dailyLoss": (0.1, None), "weeklyLoss": (0.1, None),
                "cadence": (5, None)}
     for field, (minimum, maximum) in numeric.items():
